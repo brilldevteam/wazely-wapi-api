@@ -3,6 +3,9 @@
 ## Wazely CRM rollout updates - 2026-11-26
 
 ### Agent shifts and automatic chat assignment
+- Fix all-day shifts so `00:00–24:00` schedules pass both API validation and database validation and remain unchanged when read back.
+- Improve invalid shift responses so customers receive a short, useful message while technical database details remain in server logs.
+- Fix agent creation and editing so malformed team identifiers return a clear validation response instead of causing a server error.
 - Add reusable agent shifts per business (`/api/agent-shifts`): IANA timezone, working days, up to 6 time ranges per day, overnight ranges and all-day `00:00–24:00`, and an active/inactive status. Overlapping ranges (including overnight and Saturday→Sunday wrap) are rejected; a shift still assigned to agents cannot be deleted. Agents can be given a shift (`shift_id`); an inactive shift pauses automatic assignment for its agents.
 - Rebuild automatic assignment as one shared service used by the flow "Assign Available Agent" and "Assign Agent" steps, keyword-bot "assign agent" replies and the WhatsApp Sequential assignment setting. A chat only goes to an agent who is active, online, set to Available, inside their shift (or has no shift) and below the optional open-chat limit; distribution is round-robin or least open chats; an open chat stays with its agent.
 - Add a persistent waiting queue: when no agent is eligible the chat waits (oldest first per assignment rule, no expiry) and is handed out when an agent comes online, switches to Available, starts their shift or frees a slot, after settings change, and by a 1-minute safety sweep. Chats leave the queue when assigned by hand, resolved, taken by a chatbot/AI Agent, or their contact is deleted. On start-up the old 6-hour queue expiry index is removed.
