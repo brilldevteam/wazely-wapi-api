@@ -8,7 +8,11 @@ import { Setting } from '../models/index.js';
 const WHATSAPP_JID_SUFFIX = '@s.whatsapp.net';
 import axios from 'axios';
 import { WhatsappConnection, EcommerceProduct } from '../models/index.js';
-import { assignChatToAgent as assignChatToAgentFromChat } from './chat.controller.js';
+import {
+  assignChatToAgent as assignChatToAgentFromChat,
+  getConversationTransferOptions as getConversationTransferOptionsFromChat,
+  transferConversation as transferConversationFromChat
+} from './chat.controller.js';
 import { getWaitingSinceByContact, removeChatFromQueue } from '../utils/agent-assignment.service.js';
 import paymentLinkService from '../services/payment-link.service.js';
 import mongoose from 'mongoose';
@@ -4638,6 +4642,8 @@ const getMediaTypeFromUrl = (url) => {
 
 
 export const assignChatToAgent = assignChatToAgentFromChat;
+export const getConversationTransferOptions = getConversationTransferOptionsFromChat;
+export const transferConversation = transferConversationFromChat;
 
 export const getBaileysQRCode = async (req, res) => {
   try {
@@ -5277,6 +5283,8 @@ export default {
   unassignChatbot,
   getRecentChats,
   assignChatToAgent,
+  getConversationTransferOptions,
+  transferConversation,
   getConnectionStatus,
   connectWhatsApp,
   getBaileysQRCode,

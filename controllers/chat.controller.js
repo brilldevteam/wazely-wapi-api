@@ -1,7 +1,9 @@
-import { Message, ChatNote, User, ChatAssignment, WhatsappConnection, Contact, Tag, WhatsappPhoneNumber, Role, ContactTag } from '../models/index.js';
+import { Message, ChatNote, User, Team, ChatAssignment, ChatTransfer, WhatsappConnection, Contact, Tag, WhatsappPhoneNumber, Role, ContactTag } from '../models/index.js';
 import mongoose from 'mongoose';
 import { getChatIdentifier } from '../utils/chat-identifier.js';
-import { emitChatAssigned, processAssignmentQueue, removeChatFromQueue } from '../utils/agent-assignment.service.js';
+import { autoAssignChat, assignChatToSpecificAgent, emitChatAssigned, processAssignmentQueue, removeChatFromQueue, resolveChatKeys } from '../utils/agent-assignment.service.js';
+import { isUserOnline } from '../utils/agent-presence.js';
+import { isInsideShift } from '../utils/agent-shift.js';
 
 // Hands out waiting chats in the background (an agent's slot may have freed up).
 const handOutWaitingChats = (ownerId) => {
@@ -735,6 +737,184 @@ export const getChatNotes = async (req, res) => {
       message: 'Failed to fetch chat notes',
       error: error.message
     });
+  }
+};
+
+const transferOwnerId = (req) => req.user.owner_id || req.user.id;
+
+const ownedContactFilter = (ownerId, contactId) => ({
+  _id: contactId,
+  deleted_at: null,
+  $or: [{ created_by: ownerId }, { user_id: ownerId }]
+});
+
+export const getConversationTransferOptions = async (req, res) => {
+  try {
+    const ownerId = transferOwnerId(req);
+    const agentRole = await Role.findOne({ name: 'agent' }).select('_id').lean();
+    const [teams, agents] = await Promise.all([
+      Team.find({ user_id: ownerId, status: 'active', deleted_at: null })
+        .select('name description')
+        .sort({ sort_order: 1, name: 1 })
+        .lean(),
+      agentRole
+        ? User.find({ created_by: ownerId, role_id: agentRole._id, status: true, deleted_at: null })
+            .select('name email phone team_id availability_status shift_id')
+            .populate('team_id', 'name')
+            .populate('shift_id')
+            .sort({ name: 1 })
+            .lean()
+        : []
+    ]);
+
+    return res.json({
+      success: true,
+      data: {
+        teams,
+        agents: agents.map((agent) => ({
+          _id: agent._id,
+          name: agent.name,
+          email: agent.email,
+          phone: agent.phone,
+          team_id: agent.team_id,
+          availability_status: agent.availability_status,
+          is_online: isUserOnline(agent._id),
+          is_on_shift: isInsideShift(agent.shift_id)
+        }))
+      }
+    });
+  } catch (error) {
+    console.error('Error loading conversation transfer options:', error);
+    return res.status(500).json({ success: false, message: 'Failed to load transfer destinations' });
+  }
+};
+
+export const transferConversation = async (req, res) => {
+  try {
+    const { contact_id, whatsapp_phone_number_id, destination_type, agent_id, team_id, note } = req.body;
+    const ownerId = transferOwnerId(req);
+
+    if (!mongoose.Types.ObjectId.isValid(contact_id) || !whatsapp_phone_number_id) {
+      return res.status(400).json({ success: false, message: 'Invalid conversation' });
+    }
+    if (!['agent', 'team'].includes(destination_type)) {
+      return res.status(400).json({ success: false, message: 'Choose an agent or department' });
+    }
+    if (typeof note === 'string' && note.trim().length > 500) {
+      return res.status(400).json({ success: false, message: 'Transfer note cannot exceed 500 characters' });
+    }
+
+    const contact = await Contact.findOne(ownedContactFilter(ownerId, contact_id)).lean();
+    if (!contact) return res.status(404).json({ success: false, message: 'Conversation not found' });
+
+    if (mongoose.Types.ObjectId.isValid(String(whatsapp_phone_number_id))) {
+      const phone = await WhatsappPhoneNumber.findOne({
+        _id: whatsapp_phone_number_id,
+        user_id: ownerId,
+        deleted_at: null
+      }).lean();
+      if (!phone) return res.status(403).json({ success: false, message: 'Conversation connection is not available' });
+    }
+
+    const keys = await resolveChatKeys({ contact, contactId: contact._id, whatsappPhoneNumberId: whatsapp_phone_number_id, ownerId });
+    if (!keys) return res.status(400).json({ success: false, message: 'Could not resolve this conversation' });
+
+    const currentAssignment = await ChatAssignment.findOne(keys.chatMatch).sort({ updated_at: -1 });
+    const previousAgentId = currentAssignment?.agent_id || null;
+    if (req.user.role === 'agent' && String(currentAssignment?.agent_id || '') !== String(req.user.id)) {
+      return res.status(403).json({ success: false, message: 'You can only transfer conversations assigned to you' });
+    }
+
+    const previousAgent = currentAssignment?.agent_id
+      ? await User.findOne({ _id: currentAssignment.agent_id, created_by: ownerId }).select('team_id').lean()
+      : null;
+
+    let targetAgent = null;
+    let targetTeam = null;
+    let result;
+
+    if (destination_type === 'agent') {
+      if (!mongoose.Types.ObjectId.isValid(agent_id)) {
+        return res.status(400).json({ success: false, message: 'Invalid destination agent' });
+      }
+      const agentRole = await Role.findOne({ name: 'agent' }).select('_id').lean();
+      targetAgent = agentRole ? await User.findOne({ _id: agent_id, created_by: ownerId, role_id: agentRole._id, status: true, deleted_at: null })
+        .select('_id team_id name')
+        .lean() : null;
+      if (!targetAgent) return res.status(404).json({ success: false, message: 'Destination agent is not available' });
+      if (String(currentAssignment?.agent_id || '') === String(targetAgent._id)) {
+        return res.status(409).json({ success: false, message: 'Conversation is already assigned to this agent' });
+      }
+      result = await assignChatToSpecificAgent({
+        ownerId,
+        agentId: targetAgent._id,
+        contact,
+        contactId: contact._id,
+        whatsappPhoneNumberId: whatsapp_phone_number_id,
+        source: 'transfer'
+      });
+      if (!result.assigned) return res.status(409).json({ success: false, message: 'Conversation could not be transferred to this agent' });
+    } else {
+      if (!mongoose.Types.ObjectId.isValid(team_id)) {
+        return res.status(400).json({ success: false, message: 'Invalid destination department' });
+      }
+      targetTeam = await Team.findOne({ _id: team_id, user_id: ownerId, status: 'active', deleted_at: null })
+        .select('_id name')
+        .lean();
+      if (!targetTeam) return res.status(404).json({ success: false, message: 'Destination department is not available' });
+
+      result = await autoAssignChat({
+        ownerId,
+        contact,
+        contactId: contact._id,
+        whatsappPhoneNumberId: whatsapp_phone_number_id,
+        teamId: targetTeam._id,
+        source: 'transfer',
+        forceReassign: true
+      });
+      if (!result.assigned && !result.queued) {
+        return res.status(409).json({ success: false, message: 'This department has no active agents' });
+      }
+      if (result.assigned) {
+        targetAgent = await User.findById(result.agentId).select('_id team_id name').lean();
+      } else if (currentAssignment) {
+        currentAssignment.status = 'unassigned';
+        currentAssignment.agent_id = null;
+        await currentAssignment.save();
+      }
+    }
+
+    const updatedAssignment = await ChatAssignment.findOne(keys.chatMatch).sort({ updated_at: -1 }).lean();
+    const transfer = await ChatTransfer.create({
+      user_id: ownerId,
+      contact_id: contact._id,
+      chat_assignment_id: updatedAssignment?._id || currentAssignment?._id || null,
+      whatsapp_phone_number_id: String(whatsapp_phone_number_id),
+      from_agent_id: previousAgentId,
+      from_team_id: previousAgent?.team_id || null,
+      to_agent_id: targetAgent?._id || null,
+      to_team_id: targetTeam?._id || targetAgent?.team_id || null,
+      transferred_by: req.user.id,
+      destination_type,
+      status: result.queued ? 'queued' : 'assigned',
+      note: typeof note === 'string' && note.trim() ? note.trim() : null
+    });
+
+    return res.status(result.queued ? 202 : 200).json({
+      success: true,
+      message: result.queued
+        ? `Conversation is waiting for an available agent in ${targetTeam.name}`
+        : `Conversation transferred to ${targetAgent.name}`,
+      data: {
+        transfer_id: transfer._id,
+        status: transfer.status,
+        agent: targetAgent ? { _id: targetAgent._id, name: targetAgent.name } : null,
+        team: targetTeam ? { _id: targetTeam._id, name: targetTeam.name } : null
+      }
+    });
+  } catch (error) {
+    console.error('Error transferring conversation:', error);
+    return res.status(500).json({ success: false, message: 'Failed to transfer conversation' });
   }
 };
 

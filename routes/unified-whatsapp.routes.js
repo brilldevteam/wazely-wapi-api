@@ -31,6 +31,8 @@ router.post('/toggle-snooze', checkPermission('manage.conversations'), unifiedWh
 router.post('/assign-chatbot', checkPermission('manage.conversations'), unifiedWhatsAppController.assignChatbot);
 router.post('/unassign-chatbot', checkPermission('manage.conversations'), unifiedWhatsAppController.unassignChatbot);
 router.post('/assign-chat', checkPermission('manage.conversations'), unifiedWhatsAppController.assignChatToAgent);
+router.get('/transfer-options', checkPermission('manage.conversations'), unifiedWhatsAppController.getConversationTransferOptions);
+router.post('/transfer-chat', checkPermission('manage.conversations'), unifiedWhatsAppController.transferConversation);
 router.get('/status', checkPermission('view.unified_whatsapp'), unifiedWhatsAppController.getConnectionStatus);
 router.post('/connect', checkPermission('create.unified_whatsapp'), unifiedWhatsAppController.connectWhatsApp);
 router.get('/baileys/qrcode/:wabaId', checkPermission('view.unified_whatsapp'), unifiedWhatsAppController.getBaileysQRCode);

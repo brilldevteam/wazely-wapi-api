@@ -359,7 +359,8 @@ const assignChatCore = async ({
   includeOwner = false,
   source = 'auto',
   allowQueue = true,
-  queuedAt = null
+  queuedAt = null,
+  forceReassign = false
 }) => {
   if (!ownerId) return { assigned: false, agentId: null, reason: 'no_owner' };
 
@@ -375,7 +376,7 @@ const assignChatCore = async ({
   }
 
   const current = await findCurrentHandler(keys.chatMatch, keys.contact);
-  if (current) {
+  if (current && !forceReassign) {
     await dequeueChat(ownerId, keys);
     return { assigned: false, kept: true, agentId: current.type === 'agent' ? current.id : null, reason: `already_with_${current.type}` };
   }
@@ -507,7 +508,7 @@ export const assignChatToSpecificAgent = ({ ownerId, agentId, contactId, contact
   }
 
   return withOwnerLock(ownerId, async () => {
-    const agent = await User.findById(agentId).select('status deleted_at').lean();
+    const agent = await User.findOne({ _id: agentId, created_by: ownerId }).select('status deleted_at').lean();
     if (!isActiveUser(agent)) return { assigned: false, agentId: null, reason: 'agent_inactive' };
 
     const keys = await resolveChatKeys({ contactId, contact, whatsappPhoneNumberId, ownerId, senderNumber, recipientNumber });

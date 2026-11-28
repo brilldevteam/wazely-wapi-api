@@ -1,5 +1,12 @@
 # Changelog
 
+## Conversation transfers - 2026-11-28
+
+- Add direct conversation transfers between active agents and department transfers that use the existing availability, shift, capacity and assignment strategy rules.
+- Add a department waiting queue fallback so conversations are not assigned to unavailable staff and are handed out when an eligible team member becomes available.
+- Add a permanent transfer history recording the previous destination, new destination, initiating user, transfer outcome and optional handover note for future performance reports.
+- Stop agents from transferring conversations they do not handle and prevent contacts, agents, departments and WhatsApp connections from being transferred across customer workspaces.
+
 ## Out-of-hours replies and working-hours security - 2026-11-28
 
 - Add business timezone support and overnight schedules so automatic closed-hours replies follow the customer account's local working hours instead of the server clock.
