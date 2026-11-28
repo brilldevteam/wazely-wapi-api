@@ -131,6 +131,11 @@ const contactSchema = new mongoose.Schema({
     type: Date,
     default: null
   },
+  // Last "outside working hours" auto reply, so a customer gets it once and not for every message.
+  out_of_hours_replied_at: {
+    type: Date,
+    default: null
+  },
   snooze_count: {
     type: Number,
     default: 0

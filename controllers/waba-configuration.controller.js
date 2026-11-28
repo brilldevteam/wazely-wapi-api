@@ -1,6 +1,27 @@
 import mongoose from 'mongoose';
-import { WabaConfiguration, ReplyMaterial, Template, EcommerceCatalog, Chatbot, Sequence, AppointmentConfig } from '../models/index.js';
+import { WabaConfiguration, ReplyMaterial, Template, EcommerceCatalog, Chatbot, Sequence, AppointmentConfig, WhatsappWaba } from '../models/index.js';
 import { processAssignmentQueue } from '../utils/agent-assignment.service.js';
+
+const ensureOwnedWaba = async (req, res, wabaId) => {
+    if (!mongoose.Types.ObjectId.isValid(wabaId)) {
+        res.status(400).json({ success: false, message: 'Invalid waba_id' });
+        return null;
+    }
+
+    const ownerId = req.user?.owner_id || req.user?.id;
+    const waba = ownerId ? await WhatsappWaba.findOne({
+        _id: wabaId,
+        user_id: ownerId,
+        deleted_at: null
+    }).select('_id').lean() : null;
+
+    if (!waba) {
+        res.status(403).json({ success: false, message: 'You do not have access to this WhatsApp account' });
+        return null;
+    }
+
+    return waba;
+};
 
 
 export const getWabaConfiguration = async (req, res) => {
@@ -10,6 +31,8 @@ export const getWabaConfiguration = async (req, res) => {
         if (!waba_id) {
             return res.status(400).json({ success: false, message: 'waba_id is required' });
         }
+
+        if (!await ensureOwnedWaba(req, res, waba_id)) return;
 
         let config = await WabaConfiguration.findOne({ waba_id }).lean();
 
@@ -64,6 +87,8 @@ export const updateWabaConfiguration = async (req, res) => {
         if (!waba_id) {
             return res.status(400).json({ success: false, message: 'waba_id is required' });
         }
+
+        if (!await ensureOwnedWaba(req, res, waba_id)) return;
 
         let config = await WabaConfiguration.findOne({ waba_id });
         if (!config) {

@@ -25,6 +25,7 @@ import automationEngine from '../../../utils/automation-engine.js';
 import { updateWhatsAppStatus } from '../../../utils/message-status.service.js';
 import {
     isWithinWorkingHours,
+    claimOutOfHoursReply,
     findMatchingBot,
     sendAutomatedReply,
     assignRoundRobin,
@@ -886,18 +887,21 @@ export default class BaileysProvider extends BaseProvider {
 
                     if (!automatedHandled) {
                         const open = await isWithinWorkingHours(wabaId);
-                        console.log("open0", open, config)
                         if (!open && config?.out_of_working_hours?.id) {
-                            await sendAutomatedReply({
-                                wabaId,
-                                contactId: contact._id,
-                                replyType: config.out_of_working_hours.type,
-                                replyId: config.out_of_working_hours.id,
-                                senderNumber: senderNumber,
-                                incomingText: content,
-                                userId: userId,
-                                whatsappPhoneNumberId: phone?._id
-                            });
+                            // Reply once, not to every message the customer sends while closed.
+                            if (await claimOutOfHoursReply(contact._id)) {
+                                await sendAutomatedReply({
+                                    wabaId,
+                                    contactId: contact._id,
+                                    replyType: config.out_of_working_hours.type,
+                                    replyId: config.out_of_working_hours.id,
+                                    senderNumber: senderNumber,
+                                    incomingText: content,
+                                    userId: userId,
+                                    whatsappPhoneNumberId: phone?._id
+                                });
+                            }
+                            // Still closed: keep bots and the fallback reply quiet, as before.
                             automatedHandled = true;
                         }
                     }

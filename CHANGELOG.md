@@ -1,5 +1,13 @@
 # Changelog
 
+## Out-of-hours replies and working-hours security - 2026-11-28
+
+- Add business timezone support and overnight schedules so automatic closed-hours replies follow the customer account's local working hours instead of the server clock.
+- Stop repeated out-of-hours replies by limiting them to one response per customer within a 12-hour closed-hours window across Meta and linked-device WhatsApp connections.
+- Improve working-hours validation to reject invalid timezones, malformed times, excessive ranges and overlapping daytime or overnight schedules before they affect customer messaging.
+- Fix working-hours ownership so authorized agents use their business owner's schedule instead of creating a separate agent-specific record.
+- Stop customers from reading or changing another business's WhatsApp configuration or working hours by validating account ownership on every related request.
+
 ## Wazely CRM rollout updates - 2026-11-26
 
 ### Agent shifts and automatic chat assignment

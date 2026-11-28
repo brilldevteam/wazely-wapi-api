@@ -3,6 +3,7 @@ import unifiedWhatsAppService from '../services/whatsapp/unified-whatsapp.servic
 import { callAIModel } from './ai-utils.js';
 import mongoose from 'mongoose';
 import { assignChatToSpecificAgent, autoAssignChat } from './agent-assignment.service.js';
+import { isOpenAt } from './working-hours.js';
 
 const {
     WorkingHours,
@@ -27,29 +28,38 @@ const {
 } = db;
 
 
+/** Checks the business's working hours in its own timezone (overnight ranges supported). */
 export const isWithinWorkingHours = async (wabaId) => {
     try {
-        const workingHours = await WorkingHours.findOne({ waba_id: wabaId });
-        if (!workingHours) return true;
-        if (workingHours.is_holiday_mode) return false;
-
-        const now = new Date();
-        const days = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
-        const currentDay = days[now.getDay()];
-        const dayConfig = workingHours[currentDay];
-
-        if (!dayConfig || dayConfig.status === 'closed') return false;
-        if (!dayConfig.hours || dayConfig.hours.length === 0) return true;
-
-        const currentTime = now.getHours().toString().padStart(2, '0') + ':' + now.getMinutes().toString().padStart(2, '0');
-
-        return dayConfig.hours.some(range => {
-            return currentTime >= range.from && currentTime <= range.to;
-        });
+        const workingHours = await WorkingHours.findOne({ waba_id: wabaId }).lean();
+        return isOpenAt(workingHours);
     } catch (error) {
         console.error('Error checking working hours:', error);
         return true;
     }
+};
+
+/** How long after an "outside working hours" reply before the same customer can get another one. */
+export const OUT_OF_HOURS_REPLY_COOLDOWN_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * Claims the right to send the "outside working hours" reply to this contact.
+ * Atomic, so several messages arriving together still produce only one reply.
+ * Returns false when the contact already got one within the cooldown.
+ */
+export const claimOutOfHoursReply = async (contactId, now = new Date()) => {
+    if (!contactId) return false;
+    const result = await Contact.updateOne(
+        {
+            _id: contactId,
+            $or: [
+                { out_of_hours_replied_at: null },
+                { out_of_hours_replied_at: { $lte: new Date(now.getTime() - OUT_OF_HOURS_REPLY_COOLDOWN_MS) } }
+            ]
+        },
+        { $set: { out_of_hours_replied_at: now } }
+    );
+    return result.modifiedCount === 1;
 };
 
 export const findMatchingBot = async (accountId, text, platform = 'whatsapp', contact = null) => {
@@ -1049,16 +1059,20 @@ export const processAutomatedPipeline = async ({
             if (wabaId) {
                 const withinWorkingHours = await isWithinWorkingHours(wabaId);
                 if (!withinWorkingHours && config?.out_of_working_hours?.id) {
-                    await sendAutomatedReply({
-                        wabaId,
-                        contactId: contactDoc._id,
-                        replyType: config.out_of_working_hours.type,
-                        replyId: config.out_of_working_hours.id,
-                        senderNumber: accountId,
-                        incomingText,
-                        userId,
-                        whatsappPhoneNumberId
-                    });
+                    // Reply once, not to every message the customer sends while closed.
+                    if (await claimOutOfHoursReply(contactDoc._id)) {
+                        await sendAutomatedReply({
+                            wabaId,
+                            contactId: contactDoc._id,
+                            replyType: config.out_of_working_hours.type,
+                            replyId: config.out_of_working_hours.id,
+                            senderNumber: accountId,
+                            incomingText,
+                            userId,
+                            whatsappPhoneNumberId
+                        });
+                    }
+                    // Still closed: keep bots and the fallback reply quiet, as before.
                     automatedHandled = true;
                 }
             }

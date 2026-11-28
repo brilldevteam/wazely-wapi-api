@@ -36,6 +36,12 @@ const workingHoursSchema = new mongoose.Schema({
         type: Boolean,
         default: false
     },
+    // IANA timezone the hours are in (e.g. "Asia/Qatar"). Empty = the server's clock (older records).
+    timezone: {
+        type: String,
+        default: null,
+        trim: true
+    },
     monday: { type: daySchema, default: () => ({}) },
     tuesday: { type: daySchema, default: () => ({}) },
     wednesday: { type: daySchema, default: () => ({}) },

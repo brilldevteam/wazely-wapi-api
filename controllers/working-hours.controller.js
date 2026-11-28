@@ -1,20 +1,51 @@
-import { WorkingHours } from '../models/index.js';
+import { WorkingHours, WhatsappWaba } from '../models/index.js';
 import mongoose from 'mongoose';
+import { validateWorkingHours } from '../utils/working-hours.js';
+
+const getOwnedWaba = async (wabaId, ownerId) => WhatsappWaba.findOne({
+    _id: wabaId,
+    user_id: ownerId,
+    deleted_at: null
+}).select('_id').lean();
+
+const ensureOwnedWaba = async (req, res, wabaId) => {
+    if (!mongoose.Types.ObjectId.isValid(wabaId)) {
+        res.status(400).json({ success: false, message: 'Invalid waba_id' });
+        return null;
+    }
+
+    const ownerId = req.user?.owner_id || req.user?.id;
+    const waba = ownerId ? await getOwnedWaba(wabaId, ownerId) : null;
+    if (!waba) {
+        res.status(403).json({ success: false, message: 'You do not have access to this WhatsApp account' });
+        return null;
+    }
+
+    return { waba, ownerId };
+};
 
 export const upsertWorkingHours = async (req, res) => {
     try {
-        const userId = req.user?.id;
-        const { waba_id, is_holiday_mode, ...days } = req.body;
+        const { waba_id, is_holiday_mode, timezone, ...days } = req.body;
 
         if (!waba_id) {
             return res.status(400).json({ success: false, message: 'waba_id is required' });
         }
+        const ownership = await ensureOwnedWaba(req, res, waba_id);
+        if (!ownership) return;
+
+        const validationError = validateWorkingHours({ timezone, ...days });
+        if (validationError) {
+            return res.status(400).json({ success: false, message: validationError });
+        }
 
         const payload = {
-            user_id: userId,
+            user_id: ownership.ownerId,
             waba_id,
             is_holiday_mode: is_holiday_mode ?? false,
         };
+        // Only change the timezone when one is sent, so older clients don't clear it.
+        if (timezone !== undefined) payload.timezone = timezone || null;
 
         const weekDays = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
         weekDays.forEach(day => {
@@ -24,7 +55,7 @@ export const upsertWorkingHours = async (req, res) => {
         });
 
         const workingHours = await WorkingHours.findOneAndUpdate(
-            { waba_id, user_id: userId },
+            { waba_id },
             { $set: payload },
             { returnDocument: 'after', upsert: true, runValidators: true }
         );
@@ -46,14 +77,12 @@ export const upsertWorkingHours = async (req, res) => {
 
 export const getWorkingHoursByWaba = async (req, res) => {
     try {
-        const userId = req.user?.id;
         const { waba_id } = req.params;
 
-        if (!mongoose.Types.ObjectId.isValid(waba_id)) {
-            return res.status(400).json({ success: false, message: 'Invalid waba_id' });
-        }
+        const ownership = await ensureOwnedWaba(req, res, waba_id);
+        if (!ownership) return;
 
-        const workingHours = await WorkingHours.findOne({ waba_id, user_id: userId }).lean();
+        const workingHours = await WorkingHours.findOne({ waba_id }).lean();
 
         if (!workingHours) {
             return res.status(404).json({
@@ -78,14 +107,12 @@ export const getWorkingHoursByWaba = async (req, res) => {
 
 export const deleteWorkingHours = async (req, res) => {
     try {
-        const userId = req.user?.id;
         const { waba_id } = req.params;
 
-        if (!mongoose.Types.ObjectId.isValid(waba_id)) {
-            return res.status(400).json({ success: false, message: 'Invalid waba_id' });
-        }
+        const ownership = await ensureOwnedWaba(req, res, waba_id);
+        if (!ownership) return;
 
-        const result = await WorkingHours.findOneAndDelete({ waba_id, user_id: userId });
+        const result = await WorkingHours.findOneAndDelete({ waba_id });
 
         if (!result) {
             return res.status(404).json({ success: false, message: 'Working hours not found' });
