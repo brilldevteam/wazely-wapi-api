@@ -1133,6 +1133,9 @@ export const updateChatStatus = async (req, res) => {
         message: 'contact_id, status and whatsapp_phone_number_id are required'
       });
     }
+    if (!['open', 'resolved'].includes(status)) {
+      return res.status(400).json({ success: false, message: 'Status must be open or resolved' });
+    }
 
     const contact = await Contact.findOne({
       _id: contact_id,
@@ -1164,6 +1167,7 @@ export const updateChatStatus = async (req, res) => {
     }
 
     contact.chat_status = status;
+    contact.resolved_at = status === 'resolved' ? new Date() : null;
     await contact.save();
 
     if (status === 'resolved') {

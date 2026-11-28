@@ -1,5 +1,13 @@
 # Changelog
 
+## Response-time reports - 2026-11-28
+
+- Add tenant-isolated first-response, average-response and resolution-time reporting with the existing date, channel, agent, team and workspace filters.
+- Add per-conversation response details and keep unanswered conversations visible without including them in response-time averages.
+- Add an exact resolution timestamp whenever a conversation is closed and clear it when the conversation is reopened.
+- Improve historical accuracy by using existing conversation-resolution events when older closed conversations do not yet have a resolution timestamp.
+- Stop invalid conversation status values from being saved and avoid estimating missing resolution times from unrelated contact updates.
+
 ## Conversation reports - 2026-11-28
 
 - Add a tenant-isolated conversation reporting endpoint with reusable date, channel, agent, team and workspace filters.

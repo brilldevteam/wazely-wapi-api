@@ -189,6 +189,11 @@ const contactSchema = new mongoose.Schema({
     default: 'open',
     index: true
   },
+  resolved_at: {
+    type: Date,
+    default: null,
+    index: true
+  },
   metadata: {
     type: mongoose.Schema.Types.Mixed,
     default: {}
