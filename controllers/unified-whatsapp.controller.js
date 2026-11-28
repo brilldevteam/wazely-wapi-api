@@ -66,6 +66,47 @@ const getAgentAllowedPhoneNumber = async (agentId, contactPhoneNumber, whatsappP
   return assignment ? phoneNumber : null;
 };
 
+const getWorkspacePhoneNumber = async (ownerId, whatsappPhoneNumberId) => {
+  if (!mongoose.Types.ObjectId.isValid(whatsappPhoneNumberId)) return null;
+  return WhatsappPhoneNumber.findOne({ _id: whatsappPhoneNumberId, user_id: ownerId, deleted_at: null })
+    .populate('waba_id').lean();
+};
+
+const attachConversationAssignments = async ({ ownerId, currentUserId, chats, whatsappPhoneNumberId, businessNumber }) => {
+  if (!chats?.length) return chats;
+  const workspaceAgents = await User.find({ created_by: ownerId, role: 'agent', deleted_at: null })
+    .select('_id').lean();
+  const query = {
+    agent_id: { $in: workspaceAgents.map((agent) => agent._id) },
+    is_solved: { $ne: true },
+    $or: [{ status: 'assigned' }, { status: { $exists: false } }]
+  };
+  if (whatsappPhoneNumberId) query.whatsapp_phone_number_id = whatsappPhoneNumberId;
+  const assignments = await ChatAssignment.find(query)
+    .populate({ path: 'agent_id', select: 'name team_id', populate: { path: 'team_id', select: 'name' } })
+    .lean();
+  const byNumber = new Map();
+  assignments.forEach((item) => {
+    const number = item.sender_number === businessNumber ? item.receiver_number : item.sender_number;
+    if (number) byNumber.set(String(number), item);
+  });
+  return chats.map((chat) => {
+    const key = chat.contact?.phone_number || chat.contact?.number;
+    const item = key ? byNumber.get(String(key)) : null;
+    const agent = item?.agent_id;
+    const team = agent?.team_id;
+    return {
+      ...chat,
+      assignment: {
+        status: chat.assignment_waiting_since ? 'waiting' : (item ? 'assigned' : 'unassigned'),
+        agent: agent ? { id: String(agent._id), name: agent.name } : null,
+        team: team ? { id: String(team._id), name: team.name } : null,
+        is_mine: Boolean(agent && String(agent._id) === String(currentUserId))
+      }
+    };
+  });
+};
+
 // QR (Baileys) contacts can be known only by their WhatsApp LID, with no phone_number.
 const getWhatsAppIdentifier = (contact) =>
   contact?.phone_number || contact?.whatsapp_lid || contact?.metadata?.whatsapp_lid || null;
@@ -1799,7 +1840,11 @@ export const getMessages = async (req, res) => {
       });
     }
 
-    const contact = await Contact.findById(contactId);
+    const contact = await Contact.findOne({
+      _id: contactId,
+      deleted_at: null,
+      $or: [{ created_by: userId }, { user_id: userId }]
+    });
     if (!contact) {
       return res.status(404).json({
         success: false,
@@ -1807,8 +1852,16 @@ export const getMessages = async (req, res) => {
       });
     }
 
-    // Mark inbound messages as read for this contact
-    const unreadMessages = await Message.find({
+    const contactIdentifier = getWhatsAppIdentifier(contact);
+    const mayMarkRead = req.user.role !== 'agent' || Boolean(await ChatAssignment.findOne({
+      agent_id: req.user.id,
+      is_solved: { $ne: true },
+      $or: [{ sender_number: contactIdentifier }, { receiver_number: contactIdentifier }],
+      $and: [{ $or: [{ status: 'assigned' }, { status: { $exists: false } }] }]
+    }).select('_id').lean());
+
+    // A coworker may inspect a shared conversation without clearing its unread state.
+    const unreadMessages = mayMarkRead ? await Message.find({
       contact_id: contact._id,
       direction: 'inbound',
       deleted_at: null,
@@ -1816,7 +1869,7 @@ export const getMessages = async (req, res) => {
         { is_seen: false },
         { read_status: 'unread' }
       ]
-    }).lean();
+    }).lean() : [];
 
     if (unreadMessages.length > 0) {
       await Message.updateMany(
@@ -2047,9 +2100,7 @@ export const getMessages = async (req, res) => {
 
     let whatsappPhoneNumber = null;
     if (mongoose.Types.ObjectId.isValid(resolvedWhatsappPhoneNumberId)) {
-      whatsappPhoneNumber = await WhatsappPhoneNumber.findById(resolvedWhatsappPhoneNumberId)
-        .populate('waba_id')
-        .lean();
+      whatsappPhoneNumber = await getWorkspacePhoneNumber(userId, resolvedWhatsappPhoneNumberId);
     }
 
     if (!whatsappPhoneNumber || !whatsappPhoneNumber.waba_id) {
@@ -2059,16 +2110,9 @@ export const getMessages = async (req, res) => {
       });
     }
 
-    if (req.user.role === 'agent') {
-      const allowed = await getAgentAllowedPhoneNumber(req.user.id, getWhatsAppIdentifier(contact), resolvedWhatsappPhoneNumberId);
-      if (!allowed) {
-        return res.status(403).json({
-          success: false,
-          error: 'You do not have access to this chat. Use the same whatsapp_phone_number_id as the assigned chat.'
-        });
-      }
-      whatsappPhoneNumber = allowed;
-    }
+    const isAssignedToCurrentAgent = req.user.role === 'agent'
+      ? Boolean(await getAgentAllowedPhoneNumber(req.user.id, getWhatsAppIdentifier(contact), resolvedWhatsappPhoneNumberId))
+      : true;
 
     const providerType = provider || null;
     const connectionId = connection_id || null;
@@ -2195,6 +2239,10 @@ export const getMessages = async (req, res) => {
     return res.json({
       success: true,
       messages: Object.values(groupedMessages),
+      conversation_access: {
+        can_reply: req.user.role !== 'agent' || isAssignedToCurrentAgent,
+        is_assigned_to_me: isAssignedToCurrentAgent
+      },
       pagination
     });
   } catch (error) {
@@ -2434,6 +2482,11 @@ const attachWaitingSince = async (ownerId, chats) => {
     console.error('Could not load waiting chats:', error.message);
     return chats;
   }
+};
+
+const enrichConversationList = async (options) => {
+  const chats = await attachWaitingSince(options.ownerId, options.chats);
+  return attachConversationAssignments({ ...options, chats });
 };
 
 export const getRecentChats = async (req, res) => {
@@ -2909,7 +2962,7 @@ export const getRecentChats = async (req, res) => {
 
       return res.json({
         success: true,
-        data: await attachWaitingSince(userId, filteredChats),
+        data: await enrichConversationList({ ownerId: userId, currentUserId: req.user.id, chats: filteredChats }),
         pagination
       });
     }
@@ -2919,45 +2972,10 @@ export const getRecentChats = async (req, res) => {
     let resolvedWhatsappPhoneNumberId = whatsappPhoneNumberId;
     let contactsOwnerId = userId;
 
-    if (req.user.role === 'agent' && !resolvedWhatsappPhoneNumberId) {
-      const assignments = await ChatAssignment.find({
-        agent_id: req.user.id,
-        $or: [{ status: 'assigned' }, { status: { $exists: false } }]
-      })
-        .select('whatsapp_phone_number_id assigned_by sender_number receiver_number')
-        .lean();
-      const phoneIds = new Set();
-      for (const a of assignments) {
-        if (a.whatsapp_phone_number_id) {
-          phoneIds.add(a.whatsapp_phone_number_id.toString());
-        } else {
-          const phone = await WhatsappPhoneNumber.findOne({
-            user_id: a.assigned_by,
-            display_phone_number: { $in: [a.sender_number, a.receiver_number] },
-            deleted_at: null
-          }).select('_id').lean();
-          if (phone) phoneIds.add(phone._id.toString());
-        }
-      }
-      const uniquePhoneIds = [...phoneIds];
-      if (uniquePhoneIds.length === 0) {
-        return res.status(200).json({ success: true, data: [] });
-      }
-      if (uniquePhoneIds.length > 1) {
-        return res.status(400).json({
-          success: false,
-          error: 'Multiple assigned chats use different phone numbers. Please pass whatsapp_phone_number_id to list chats for a specific number.'
-        });
-      }
-      resolvedWhatsappPhoneNumberId = uniquePhoneIds[0];
-    }
-
     if (resolvedWhatsappPhoneNumberId) {
       let whatsappPhoneNumber = null;
       if (mongoose.Types.ObjectId.isValid(resolvedWhatsappPhoneNumberId)) {
-        whatsappPhoneNumber = await WhatsappPhoneNumber.findById(resolvedWhatsappPhoneNumberId)
-          .populate('waba_id')
-          .lean();
+        whatsappPhoneNumber = await getWorkspacePhoneNumber(userId, resolvedWhatsappPhoneNumberId);
       }
 
       if (!whatsappPhoneNumber || !whatsappPhoneNumber.waba_id) {
@@ -2965,41 +2983,6 @@ export const getRecentChats = async (req, res) => {
           success: false,
           error: 'WhatsApp Phone Number not found'
         });
-      }
-
-      if (req.user.role === 'agent') {
-        const assignmentQuery = {
-          agent_id: req.user.id,
-          $or: [{ status: 'assigned' }, { status: { $exists: false } }]
-        };
-        if (mongoose.Types.ObjectId.isValid(resolvedWhatsappPhoneNumberId)) {
-          assignmentQuery.whatsapp_phone_number_id = resolvedWhatsappPhoneNumberId;
-        }
-
-        let agentHasAssignment = await ChatAssignment.findOne(assignmentQuery).lean();
-        if (!agentHasAssignment) {
-          const legacy = await ChatAssignment.findOne({
-            agent_id: req.user.id,
-            whatsapp_phone_number_id: { $exists: false },
-            $or: [{ status: 'assigned' }, { status: { $exists: false } }]
-          }).select('assigned_by sender_number receiver_number').lean();
-          if (legacy) {
-            const phone = await WhatsappPhoneNumber.findOne({
-              user_id: legacy.assigned_by,
-              display_phone_number: { $in: [legacy.sender_number, legacy.receiver_number] },
-              _id: resolvedWhatsappPhoneNumberId,
-              deleted_at: null
-            }).lean();
-            agentHasAssignment = !!phone;
-          }
-        }
-        if (!agentHasAssignment) {
-          return res.status(200).json({
-            success: true,
-            data: [],
-            message: 'You do not have any assigned chats for this phone number'
-          });
-        }
       }
 
       myPhoneNumber = whatsappPhoneNumber.display_phone_number;
@@ -3041,26 +3024,10 @@ export const getRecentChats = async (req, res) => {
     }
     const { page, limit } = parsePaginationParams({ ...req.query, limit: req.query.limit || 15 });
 
-    let assignedNumbersArr = [];
-    if (req.user.role === 'agent' && myPhoneNumber) {
-      const assignments = await ChatAssignment.find({
-        agent_id: req.user.id,
-        whatsapp_phone_number_id: resolvedWhatsappPhoneNumberId,
-        $or: [{ status: 'assigned' }, { status: { $exists: false } }]
-      }).select('sender_number receiver_number').lean();
-
-      const assignedNumbersSet = new Set();
-      assignments.forEach(a => {
-        if (a.sender_number !== myPhoneNumber) assignedNumbersSet.add(a.sender_number);
-        if (a.receiver_number !== myPhoneNumber) assignedNumbersSet.add(a.receiver_number);
-      });
-      assignedNumbersArr = Array.from(assignedNumbersSet);
-    }
-
     const chatsResult = await unifiedWhatsAppService.getRecentChats(userId, providerType, null, connection, {
       page,
       limit,
-      assignedNumbers: assignedNumbersArr
+      assignedNumbers: []
     });
 
     const chats = chatsResult.data || [];
@@ -3336,7 +3303,22 @@ export const getRecentChats = async (req, res) => {
     });
 
     const isAssignedFilter = isAssignedParam === 'true' ? true : (isAssignedParam === 'false' ? false : null);
-    const agentIdFilter = agentIdParam || null;
+    let agentIdFilter = agentIdParam || null;
+    if (agentIdFilter) {
+      if (!mongoose.Types.ObjectId.isValid(agentIdFilter)) {
+        return res.status(400).json({ success: false, error: 'Invalid agent filter' });
+      }
+      const requestedAgent = await User.findOne({
+        _id: agentIdFilter,
+        created_by: userId,
+        role: 'agent',
+        deleted_at: null
+      }).select('_id').lean();
+      if (!requestedAgent) {
+        return res.status(400).json({ success: false, error: 'Invalid agent filter' });
+      }
+      agentIdFilter = requestedAgent._id;
+    }
 
     if (isAssignedFilter !== null || agentIdFilter) {
       const assignmentQuery = {
@@ -3414,7 +3396,13 @@ export const getRecentChats = async (req, res) => {
 
     return res.json({
       success: true,
-      data: await attachWaitingSince(userId, filteredChats),
+      data: await enrichConversationList({
+        ownerId: userId,
+        currentUserId: req.user.id,
+        chats: filteredChats,
+        whatsappPhoneNumberId: resolvedWhatsappPhoneNumberId,
+        businessNumber: myPhoneNumber
+      }),
       pagination
     });
   } catch (error) {

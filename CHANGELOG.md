@@ -1,5 +1,12 @@
 # Changelog
 
+## Shared conversation visibility - 2026-11-28
+
+- Change the agent inbox to show every conversation in the customer workspace instead of only conversations assigned to the signed-in agent.
+- Add the assigned agent, department, waiting state and personal ownership status to conversation responses so staff can see who is responsible for each customer.
+- Stop agents from replying to conversations assigned to coworkers while keeping the full message history available for team awareness.
+- Stop read-only viewers from clearing unread messages and prevent contacts, WhatsApp connections and agent filters from crossing customer workspaces.
+
 ## Agent message translation - 2026-11-28
 
 - Add secure access to message translation for customer service agents who can manage conversations.
