@@ -11,7 +11,9 @@ router.use(requireSubscription);
 router.use(checkPlanLimit('ai_prompts'));
 
 
-router.post('/transform', checkPermission('create.ai_prompts'), transformMessage);
+// Anyone permitted to manage workspace conversations can translate a draft or
+// incoming message. The workspace owner keeps control of the AI configuration.
+router.post('/transform', checkPermission('manage.conversations'), transformMessage);
 router.post('/suggest-reply', checkPermission('create.ai_prompts'), suggestReply);
 
 router.get('/languages', checkPermission('view.languages'), getSupportedLanguages);

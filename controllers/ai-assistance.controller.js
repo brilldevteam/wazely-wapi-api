@@ -58,11 +58,46 @@ const LANGUAGE_MAP = {
   lt: 'Lithuanian',
   ga: 'Irish',
   mt: 'Maltese',
-  cy: 'Welsh'
+  cy: 'Welsh',
+  ur: 'Urdu',
+  bn: 'Bengali',
+  pa: 'Punjabi',
+  ta: 'Tamil',
+  te: 'Telugu',
+  mr: 'Marathi',
+  fa: 'Persian (Farsi)',
+  is: 'Icelandic',
+  sw: 'Swahili',
+  af: 'Afrikaans',
+  zu: 'Zulu',
+  xh: 'Xhosa',
+  tl: 'Filipino',
+  km: 'Khmer',
+  lo: 'Lao',
+  my: 'Burmese',
+  ne: 'Nepali',
+  eu: 'Basque',
+  ca: 'Catalan'
 };
+
+const MAX_TRANSFORM_MESSAGE_LENGTH = 4000;
 
 const getLanguageName = (code) => {
   return LANGUAGE_MAP[code] || code;
+};
+
+export const resolveWorkspaceAiConfiguration = async (user) => {
+  const ownerId = user?.owner_id || user?._id || user?.id;
+  if (!ownerId) return null;
+
+  const userSettings = await UserSetting.findOne({ user_id: ownerId }).lean();
+  if (!userSettings?.ai_model || !userSettings?.api_key) return null;
+
+  return {
+    ownerId,
+    modelId: userSettings.ai_model,
+    apiKey: userSettings.api_key
+  };
 };
 
 const buildTransformationPrompt = (feature, message, language) => {
@@ -97,25 +132,23 @@ const buildReplySuggestionPrompt = (conversation, tone) => {
 export const transformMessage = async (req, res) => {
   try {
     const { message, language, feature } = req.body;
-    const userId = req.user.id;
 
-    if (!message || !language || !feature) {
+    if (typeof message !== 'string' || typeof language !== 'string' || typeof feature !== 'string') {
       return res.status(400).json({
         success: false,
         message: 'All fields are required: message, language, feature'
       });
     }
 
-    const userSettings = await UserSetting.findOne({ user_id: userId });
-
-    if (!userSettings || !userSettings.ai_model || !userSettings.api_key) {
+    const workspaceAi = await resolveWorkspaceAiConfiguration(req.user);
+    if (!workspaceAi) {
       return res.status(400).json({
         success: false,
-        message: 'Please select model and add API key in settings'
+        message: 'AI translation is not configured for this workspace. Ask the workspace owner to configure it in settings.'
       });
     }
 
-    const { ai_model: modelId, api_key: apiKey } = userSettings;
+    const { ownerId, modelId, apiKey } = workspaceAi;
 
     const validFeatures = Object.values(TRANSFORMATION_FEATURES);
     if (!validFeatures.includes(feature)) {
@@ -129,6 +162,20 @@ export const transformMessage = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: 'Message cannot be empty'
+      });
+    }
+
+    if (message.length > MAX_TRANSFORM_MESSAGE_LENGTH) {
+      return res.status(400).json({
+        success: false,
+        message: `Message must be ${MAX_TRANSFORM_MESSAGE_LENGTH} characters or fewer`
+      });
+    }
+
+    if (!Object.hasOwn(LANGUAGE_MAP, language)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please select a supported target language'
       });
     }
 
@@ -154,7 +201,14 @@ export const transformMessage = async (req, res) => {
 
     const prompt = buildTransformationPrompt(feature, message, language);
 
-    const transformedMessage = await callAIModel(userId, aiModel, apiKey, prompt);
+    const transformedMessage = await callAIModel(ownerId, aiModel, apiKey, prompt);
+
+    if (!transformedMessage || transformedMessage.trim().length === 0) {
+      return res.status(502).json({
+        success: false,
+        message: 'The translation service returned an empty response. Please try again.'
+      });
+    }
 
     return res.json({
       success: true,
@@ -172,24 +226,12 @@ export const transformMessage = async (req, res) => {
     console.error('Transform message error:', error);
     
     let errorMessage = 'Failed to transform message.';
-    if (error.response?.data?.error?.message) {
-      errorMessage = `AI Error: ${error.response.data.error.message}`;
-    } else if (error.response?.data?.message) {
-      errorMessage = `AI Error: ${error.response.data.message}`;
-    } else if (error.message) {
-      if (error.message.includes('429')) errorMessage = 'AI Rate limit exceeded. Please try again later.';
-      else if (error.message.includes('timeout')) errorMessage = 'AI request timed out.';
-      else errorMessage = `AI Error: ${error.message}`;
-    }
-
-    if (errorMessage.length > 120) {
-      errorMessage = errorMessage.substring(0, 117) + '...';
-    }
+    if (error.message?.includes('429')) errorMessage = 'Translation rate limit reached. Please try again later.';
+    else if (error.message?.toLowerCase().includes('timeout')) errorMessage = 'Translation request timed out. Please try again.';
 
     return res.status(500).json({
       success: false,
-      message: errorMessage,
-      error: error.message
+      message: errorMessage
     });
   }
 };

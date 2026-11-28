@@ -74,9 +74,10 @@ const BOOLEAN_FEATURES = [
 ];
 
 
-function getUserId(user) {
+export function getUserId(user) {
   if (!user) return null;
-  const id = user._id ?? user.id;
+  // Agents consume their workspace owner's subscription, never a separate plan.
+  const id = user.owner_id ?? user._id ?? user.id;
   if (!id) return null;
   return mongoose.Types.ObjectId.isValid(id) ? new mongoose.Types.ObjectId(id) : null;
 }

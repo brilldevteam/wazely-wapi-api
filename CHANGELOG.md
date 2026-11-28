@@ -1,5 +1,13 @@
 # Changelog
 
+## Agent message translation - 2026-11-28
+
+- Add secure access to message translation for customer service agents who can manage conversations.
+- Change agent translations to use the workspace owner's configured AI service without exposing its credentials to agents.
+- Fix plan usage checks so agent activity, including translations, counts against the workspace subscription and its limits.
+- Improve translation validation and customer-facing errors while keeping technical provider details on the server.
+- Stop writing customer message content, AI configuration details and credential-bearing provider URLs to server logs.
+
 ## Conversation transfers - 2026-11-28
 
 - Add direct conversation transfers between active agents and department transfers that use the existing availability, shift, capacity and assignment strategy rules.

@@ -30,8 +30,6 @@ const formatRequestBody = (model, prompt) => {
   const { model_id, config } = model;
   const safeConfig = config || {};
   const format = getFormat(model);
-  console.log("formatRequestBody format:", format, "modelId:", model_id, "safeConfig:", safeConfig);
-
   switch (format) {
     case 'anthropic':
       return {
@@ -230,7 +228,6 @@ const buildApiEndpoint = (model, apiKey, prompt) => {
 
 const callAIModel = async (userId, model, apiKey, prompt) => {
   const requestBody = formatRequestBody(model, prompt);
-  console.log('Generated Request Body:', JSON.stringify(requestBody, null, 2));
   const requestHeaders = formatRequestHeaders(model, apiKey, prompt);
   const apiEndpoint = buildApiEndpoint(model, apiKey, prompt);
   const format = getFormat(model);
@@ -243,7 +240,6 @@ const callAIModel = async (userId, model, apiKey, prompt) => {
     body = JSON.stringify(requestBody);
   }
 
-  console.log('Calling Endpoint:', apiEndpoint);
   const response = await fetch(apiEndpoint, {
     method: 'POST',
     headers: requestHeaders,
