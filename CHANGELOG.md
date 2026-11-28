@@ -1,5 +1,12 @@
 # Changelog
 
+## Conversation reports - 2026-11-28
+
+- Add a tenant-isolated conversation reporting endpoint with reusable date, channel, agent, team and workspace filters.
+- Add accurate totals for new, open, closed, unanswered and unassigned conversations, plus incoming and outgoing message activity.
+- Add conversation breakdowns for WhatsApp, Instagram, Facebook, click-to-chat ads, Telegram and Twitter while excluding reactions and internal system events.
+- Limit report ranges to one year and require both analytics access and conversation-management permission.
+
 ## Shared conversation visibility - 2026-11-28
 
 - Change the agent inbox to show every conversation in the customer workspace instead of only conversations assigned to the signed-in agent.
