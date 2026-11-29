@@ -381,6 +381,117 @@ export const getAgentPerformanceReport = async (req, res) => {
   }
 };
 
+export const getSupervisorLiveView = async (req, res) => {
+  try {
+    if (req.user.role === 'agent' || req.user.role_id?.name === 'agent') {
+      return res.status(403).json({ success: false, error: 'Supervisor access is required' });
+    }
+    const ownerObjectId = new mongoose.Types.ObjectId(req.user.owner_id);
+    const { channel, agent_id, team_id, workspace_id, status, assignment, unanswered, search } = req.query;
+    if (channel && !CHANNELS.includes(channel)) return res.status(400).json({ success: false, error: 'Invalid channel filter' });
+    if (agent_id && !mongoose.Types.ObjectId.isValid(agent_id)) return res.status(400).json({ success: false, error: 'Invalid agent filter' });
+    if (team_id && !mongoose.Types.ObjectId.isValid(team_id)) return res.status(400).json({ success: false, error: 'Invalid team filter' });
+    if (workspace_id && !mongoose.Types.ObjectId.isValid(workspace_id)) return res.status(400).json({ success: false, error: 'Invalid workspace filter' });
+    if (status && !['open', 'resolved'].includes(status)) return res.status(400).json({ success: false, error: 'Invalid status filter' });
+    if (assignment && !['assigned', 'unassigned'].includes(assignment)) return res.status(400).json({ success: false, error: 'Invalid assignment filter' });
+
+    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 30));
+    const contactQuery = { created_by: ownerObjectId, deleted_at: null };
+    if (workspace_id) contactQuery.workspace_id = new mongoose.Types.ObjectId(workspace_id);
+    if (status) contactQuery.chat_status = status;
+    if (channel && channel !== 'ads') contactQuery.source = channel === 'whatsapp' ? { $in: ['whatsapp', 'baileys'] } : channel;
+    if (search?.trim()) contactQuery.$or = [
+      { name: { $regex: search.trim(), $options: 'i' } },
+      { phone_number: { $regex: search.trim(), $options: 'i' } }
+    ];
+
+    const [contacts, agents, teams] = await Promise.all([
+      Contact.find(contactQuery).select('_id name phone_number telegram_chat_id facebook_page_scoped_id instagram_scoped_id twitter_user_id source chat_status workspace_id').lean(),
+      User.find({ created_by: ownerObjectId, deleted_at: null }).select('_id name email team_id status').lean(),
+      Team.find({ user_id: ownerObjectId, deleted_at: null }).select('_id name').lean()
+    ]);
+    if (!contacts.length) return res.json({ success: true, data: emptySupervisorView(page, limit) });
+    const contactIds = contacts.map((contact) => contact._id);
+    const agentIds = agents.map((agent) => agent._id);
+    const [messageRows, assignments] = await Promise.all([
+      Message.aggregate([
+        { $match: { user_id: ownerObjectId, contact_id: { $in: contactIds }, deleted_at: null, message_type: { $nin: ['reaction', 'system_messages'] } } },
+        { $sort: { created_at: 1 } },
+        { $group: {
+          _id: '$contact_id',
+          last_message: { $last: { id: '$_id', content: '$content', direction: '$direction', message_type: '$message_type', created_at: '$created_at' } },
+          unread_count: { $sum: { $cond: [{ $and: [{ $eq: ['$direction', 'inbound'] }, { $or: [{ $eq: ['$is_seen', false] }, { $eq: ['$read_status', 'unread'] }] }] }, 1, 0] } },
+          from_ad: { $max: { $cond: [{ $eq: ['$metadata.referral.source_type', 'ad'] }, 1, 0] } }
+        } }
+      ]),
+      ChatAssignment.find({ agent_id: { $in: agentIds }, $or: [{ status: 'assigned' }, { status: { $exists: false } }] }).select('sender_number receiver_number agent_id whatsapp_phone_number_id is_solved updated_at').sort({ updated_at: -1 }).lean()
+    ]);
+
+    const messagesByContact = new Map(messageRows.map((row) => [String(row._id), row]));
+    const agentById = new Map(agents.map((agent) => [String(agent._id), agent]));
+    const teamById = new Map(teams.map((team) => [String(team._id), team]));
+    const assignmentByIdentifier = new Map();
+    assignments.forEach((item) => {
+      [item.sender_number, item.receiver_number].filter(Boolean).forEach((identifier) => {
+        if (!assignmentByIdentifier.has(String(identifier))) assignmentByIdentifier.set(String(identifier), item);
+      });
+    });
+
+    let rows = contacts.map((contact) => {
+      const message = messagesByContact.get(String(contact._id));
+      if (!message) return null;
+      const identifier = contact.phone_number || contact.telegram_chat_id || contact.facebook_page_scoped_id || contact.instagram_scoped_id || contact.twitter_user_id;
+      const assigned = identifier ? assignmentByIdentifier.get(String(identifier)) : null;
+      const agent = assigned ? agentById.get(String(assigned.agent_id)) : null;
+      const team = agent?.team_id ? teamById.get(String(agent.team_id)) : null;
+      const fromAd = message.from_ad === 1;
+      return {
+        contact: { id: String(contact._id), name: contact.name, phone_number: contact.phone_number || null },
+        channel: fromAd ? 'ads' : normalizeChannel(contact.source),
+        status: contact.chat_status === 'resolved' ? 'resolved' : 'open',
+        assignment: agent ? { status: 'assigned', agent: { id: String(agent._id), name: agent.name, email: agent.email }, team: team ? { id: String(team._id), name: team.name } : null } : { status: 'unassigned', agent: null, team: null },
+        whatsapp_phone_number_id: assigned?.whatsapp_phone_number_id ? String(assigned.whatsapp_phone_number_id) : null,
+        last_message: message.last_message ? { ...message.last_message, id: String(message.last_message.id) } : null,
+        unread_count: message.unread_count || 0,
+        unanswered: message.last_message?.direction === 'inbound'
+      };
+    }).filter(Boolean);
+    if (channel) rows = rows.filter((row) => row.channel === channel);
+    if (agent_id) rows = rows.filter((row) => row.assignment.agent?.id === String(agent_id));
+    if (team_id) rows = rows.filter((row) => row.assignment.team?.id === String(team_id));
+    if (assignment) rows = rows.filter((row) => row.assignment.status === assignment);
+    if (unanswered === 'true') rows = rows.filter((row) => row.unanswered);
+    rows.sort((a, b) => new Date(b.last_message.created_at) - new Date(a.last_message.created_at));
+    const summary = {
+      conversations: rows.length,
+      open: rows.filter((row) => row.status === 'open').length,
+      unassigned: rows.filter((row) => row.assignment.status === 'unassigned').length,
+      unanswered: rows.filter((row) => row.unanswered).length
+    };
+    const start = (page - 1) * limit;
+    return res.json({
+      success: true,
+      data: {
+        summary,
+        conversations: rows.slice(start, start + limit),
+        pagination: { total: rows.length, page, limit, has_more: start + limit < rows.length },
+        updated_at: new Date()
+      }
+    });
+  } catch (error) {
+    console.error('Supervisor live view failed:', error);
+    return res.status(500).json({ success: false, error: 'Failed to load supervisor live view' });
+  }
+};
+
+const emptySupervisorView = (page, limit) => ({
+  summary: { conversations: 0, open: 0, unassigned: 0, unanswered: 0 },
+  conversations: [],
+  pagination: { total: 0, page, limit, has_more: false },
+  updated_at: new Date()
+});
+
 const emptyAgentPerformanceReport = (range, agents = []) => ({
   range: { start: range.start, end: range.end },
   summary: { agents: agents.length, conversations_assigned: 0, conversations_closed: 0, transfers: 0, average_first_response_ms: null, average_response_ms: null },

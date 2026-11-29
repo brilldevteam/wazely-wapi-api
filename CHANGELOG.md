@@ -1,5 +1,13 @@
 # Changelog
 
+## Supervisor live view - 2026-11-29
+
+- Add a tenant-isolated supervisor view of current conversations, assignees, teams, channels and latest messages.
+- Add live operational counts for open, unassigned and unanswered conversations so supervisors can identify work needing attention.
+- Add agent, team, channel, status and assignment filters without changing conversation ownership when a supervisor views a chat.
+- Restrict the supervisor endpoint to authorized non-agent accounts even when an agent team has ordinary conversation permission.
+- Reuse the shared inbox and existing assignment and transfer controls so monitoring does not create a separate conversation state.
+
 ## Agent performance reports - 2026-11-29
 
 - Add tenant-isolated agent performance reporting for assigned and closed conversations, response times and conversation transfers.
