@@ -2352,6 +2352,7 @@ export const assignChatbot = async (req, res) => {
     if (!contact) {
       return res.status(404).json({ success: false, error: 'Contact not found' });
     }
+    if (await rejectCoworkerMutation(req, res, contact)) return;
 
     if (chatbot_id !== undefined) {
       contact.assigned_chatbot = chatbot_id || null;
@@ -2409,6 +2410,7 @@ export const unassignChatbot = async (req, res) => {
     if (!contact) {
       return res.status(404).json({ success: false, error: 'Contact not found' });
     }
+    if (await rejectCoworkerMutation(req, res, contact)) return;
 
     contact.assigned_chatbot = null;
     contact.chatbot_paused = false;
@@ -5045,7 +5047,7 @@ export const clearChat = async (req, res) => {
       sender_id: senderId || myPhoneNumber,
       recipient_id: recipientId || contactNumber,
       platform: platform,
-      provider: provider || platform,
+      provider: provider || (platform === 'whatsapp' ? 'business_api' : platform),
       content: 'Chat cleared',
       message_type: 'system_messages',
       from_me: true,
@@ -5141,7 +5143,7 @@ export const deleteChat = async (req, res) => {
 
     if (req.user.role === 'agent') {
       const contacts = await Contact.find({ _id: { $in: contactObjectIds }, user_id: userId, deleted_at: null }).lean();
-      const ownership = await Promise.all(contacts.map((contact) => agentOwnsContact(req.user.id, contact, workspace_id)));
+      const ownership = await Promise.all(contacts.map((contact) => agentOwnsContact(req.user.id, contact, null)));
       if (contacts.length !== contactObjectIds.length || ownership.some((owned) => !owned)) {
         return res.status(403).json({ success: false, error: 'You can only change conversations assigned to you' });
       }

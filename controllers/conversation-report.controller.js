@@ -20,7 +20,9 @@ const workspaceScope = async (ownerObjectId, workspaceId) => {
   if (!mongoose.Types.ObjectId.isValid(workspaceId)) return { error: 'Invalid workspace filter' };
   const objectId = new mongoose.Types.ObjectId(workspaceId);
   const exists = await Workspace.exists({ _id: objectId, user_id: ownerObjectId, deleted_at: null });
-  return exists ? { value: { $in: [objectId, null] } } : { forbidden: true };
+  if (!exists) return { forbidden: true };
+  const oldest = await Workspace.findOne({ user_id: ownerObjectId, deleted_at: null }).sort({ created_at: 1 }).select('_id').lean();
+  return { value: String(oldest?._id) === String(objectId) ? { $in: [objectId, null] } : objectId };
 };
 
 export const getConversationReport = async (req, res) => {
@@ -406,7 +408,8 @@ export const getSupervisorLiveView = async (req, res) => {
     if (workspace_id && !mongoose.Types.ObjectId.isValid(workspace_id)) return res.status(400).json({ success: false, error: 'Invalid workspace filter' });
     if (status && !['open', 'resolved'].includes(status)) return res.status(400).json({ success: false, error: 'Invalid status filter' });
     if (assignment && !['assigned', 'unassigned'].includes(assignment)) return res.status(400).json({ success: false, error: 'Invalid assignment filter' });
-    const days = req.query.days === undefined ? 7 : Number.parseInt(req.query.days, 10);
+    if (req.query.days !== undefined && !/^\d+$/.test(String(req.query.days))) return res.status(400).json({ success: false, error: 'Days must be between 1 and 30' });
+    const days = req.query.days === undefined ? 7 : Number(req.query.days);
     if (!Number.isInteger(days) || days < 1 || days > 30) return res.status(400).json({ success: false, error: 'Days must be between 1 and 30' });
     const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
 

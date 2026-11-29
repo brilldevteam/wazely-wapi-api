@@ -1,5 +1,14 @@
 # Changelog
 
+## QA fixes 2 - 2026-11-29
+
+- Stop agents from assigning chatbots, tags or notes to conversations owned by coworkers.
+- Restore an agent's ability to delete and reopen their own conversations without weakening coworker protections.
+- Stop owners from assigning conversations to disabled agents.
+- Keep legacy contacts in only the owner's oldest workspace report so workspace totals are not duplicated.
+- Tighten supervisor history validation and fix agent AI reply suggestions to use the workspace owner's configuration.
+- Fix chat clearing when older messages do not record a WhatsApp provider.
+
 ## QA fixes - 2026-11-29
 
 - Fix shared-inbox assignment details so agents can identify and work on conversations assigned to them.

@@ -240,7 +240,6 @@ export const transformMessage = async (req, res) => {
 export const suggestReply = async (req, res) => {
   try {
     const { conversation, tone, count = 3 } = req.body;
-    const userId = req.user.id;
 
     if (!conversation) {
       return res.status(400).json({
@@ -249,16 +248,15 @@ export const suggestReply = async (req, res) => {
       });
     }
 
-    const userSettings = await UserSetting.findOne({ user_id: userId });
-
-    if (!userSettings || !userSettings.ai_model || !userSettings.api_key) {
+    const workspaceAi = await resolveWorkspaceAiConfiguration(req.user);
+    if (!workspaceAi) {
       return res.status(400).json({
         success: false,
         message: 'Please select model and add API key in settings'
       });
     }
 
-    const { ai_model: modelId, api_key: apiKey } = userSettings;
+    const { modelId, apiKey } = workspaceAi;
 
     const validTones = Object.values(REPLY_TONES);
     const selectedTone = tone || REPLY_TONES.FRIENDLY;

@@ -10,18 +10,19 @@ const handOutWaitingChats = (ownerId) => {
   processAssignmentQueue({ ownerId }).catch((error) => console.error('[assignment-queue] Hand-out failed:', error.message));
 };
 
-const agentOwnsConversation = async (agentId, contact, whatsappPhoneNumberId) => {
+const agentOwnsConversation = async (agentId, contact, whatsappPhoneNumberId, includeSolved = false) => {
   const identifier = getChatIdentifier(contact);
   if (!identifier) return false;
-  return Boolean(await ChatAssignment.exists({
+  const query = {
     agent_id: agentId,
-    whatsapp_phone_number_id: String(whatsappPhoneNumberId),
-    is_solved: { $ne: true },
     $and: [
       { $or: [{ status: 'assigned' }, { status: { $exists: false } }] },
       { $or: [{ sender_number: identifier }, { receiver_number: identifier }] }
     ]
-  }));
+  };
+  if (whatsappPhoneNumberId) query.whatsapp_phone_number_id = String(whatsappPhoneNumberId);
+  if (!includeSolved) query.is_solved = { $ne: true };
+  return Boolean(await ChatAssignment.exists(query).sort({ updated_at: -1 }));
 };
 
 const validateWhatsAppConnection = async (userId, preferredIdentifier = null) => {
@@ -323,6 +324,7 @@ export const addTag = async (req, res) => {
         message: 'Contact not found'
       });
     }
+    if (req.user.role === 'agent' && !await agentOwnsConversation(req.user.id, contact, req.body.whatsapp_phone_number_id)) return res.status(403).json({ success: false, message: 'You can only change conversations assigned to you' });
 
     const tag = await Tag.findOne({
       _id: tag_id,
@@ -410,6 +412,7 @@ export const deleteTag = async (req, res) => {
         message: 'Contact not found or unauthorized'
       });
     }
+    if (req.user.role === 'agent' && !await agentOwnsConversation(req.user.id, contact, req.body.whatsapp_phone_number_id)) return res.status(403).json({ success: false, message: 'You can only change conversations assigned to you' });
 
     const tag = await Tag.findById(tagId);
     if (!tag) {
@@ -490,6 +493,7 @@ export const addNote = async (req, res) => {
         message: 'Contact not found'
       });
     }
+    if (req.user.role === 'agent' && !await agentOwnsConversation(req.user.id, contact, whatsapp_phone_number_id)) return res.status(403).json({ success: false, message: 'You can only change conversations assigned to you' });
 
     let phoneIdToSave = null;
     if (mongoose.Types.ObjectId.isValid(whatsapp_phone_number_id)) {
@@ -582,6 +586,11 @@ export const deleteNote = async (req, res) => {
         success: false,
         message: 'No authorized chat notes found'
       });
+    }
+
+    if (req.user.role === 'agent') {
+      const ownership = await Promise.all(userContacts.map((contact) => agentOwnsConversation(req.user.id, contact, req.body.whatsapp_phone_number_id)));
+      if (ownership.some((owned) => !owned)) return res.status(403).json({ success: false, message: 'You can only change conversations assigned to you' });
     }
 
     const foundIds = validNotes.map(note => note._id.toString());
@@ -956,7 +965,7 @@ export const assignChatToAgent = async (req, res) => {
     if (agent_id) {
       if (!mongoose.Types.ObjectId.isValid(agent_id)) return res.status(400).json({ success: false, message: 'Invalid agent' });
       const agentRole = await Role.findOne({ name: 'agent', deleted_at: null }).select('_id').lean();
-      const targetAgent = agentRole ? await User.findOne({ _id: agent_id, created_by: adminId, role_id: agentRole._id, deleted_at: null }).select('_id').lean() : null;
+      const targetAgent = agentRole ? await User.findOne({ _id: agent_id, created_by: adminId, role_id: agentRole._id, status: true, deleted_at: null }).select('_id').lean() : null;
       if (!targetAgent) return res.status(404).json({ success: false, message: 'Agent is not available' });
     }
 
@@ -1183,7 +1192,7 @@ export const updateChatStatus = async (req, res) => {
       });
     }
 
-    if (req.user.role === 'agent' && !await agentOwnsConversation(req.user.id, contact, whatsapp_phone_number_id)) {
+    if (req.user.role === 'agent' && !await agentOwnsConversation(req.user.id, contact, whatsapp_phone_number_id, status === 'open')) {
       return res.status(403).json({ success: false, message: 'You can only change conversations assigned to you' });
     }
 
