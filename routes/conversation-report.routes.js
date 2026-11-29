@@ -1,5 +1,5 @@
 import express from 'express';
-import { getAgentPerformanceReport, getConversationReport, getResponseTimeReport, getSupervisorLiveView } from '../controllers/conversation-report.controller.js';
+import { exportReport, getAgentPerformanceReport, getConversationReport, getResponseTimeReport, getSupervisorLiveView } from '../controllers/conversation-report.controller.js';
 import { authenticate } from '../middlewares/auth.js';
 import { requireSubscription, requirePlanFeature } from '../middlewares/plan-permission.js';
 import { checkPermission } from '../middlewares/permission.js';
@@ -10,5 +10,6 @@ router.get('/conversations', checkPermission('manage.conversations'), getConvers
 router.get('/response-times', checkPermission('manage.conversations'), getResponseTimeReport);
 router.get('/agent-performance', checkPermission('manage.conversations'), getAgentPerformanceReport);
 router.get('/supervisor-live', checkPermission('manage.conversations'), getSupervisorLiveView);
+router.get('/:report/export', checkPermission('manage.conversations'), exportReport);
 
 export default router;

@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { AgentAssignmentEvent, ChatAssignment, ChatTransfer, Contact, Message, Team, User } from '../models/index.js';
+import { createCsv, createWorkbook, humanDuration } from '../utils/report-export.js';
 
 const CHANNELS = ['whatsapp', 'instagram', 'facebook', 'ads', 'telegram', 'twitter'];
 
@@ -482,6 +483,96 @@ export const getSupervisorLiveView = async (req, res) => {
   } catch (error) {
     console.error('Supervisor live view failed:', error);
     return res.status(500).json({ success: false, error: 'Failed to load supervisor live view' });
+  }
+};
+
+const captureReport = (handler, req) => new Promise((resolve, reject) => {
+  const response = {
+    statusCode: 200,
+    status(code) { this.statusCode = code; return this; },
+    json(payload) {
+      if (this.statusCode >= 400 || !payload?.success) {
+        const error = new Error(payload?.error || 'Report could not be generated');
+        error.statusCode = this.statusCode;
+        reject(error);
+      } else resolve(payload.data);
+      return this;
+    }
+  };
+  Promise.resolve(handler(req, response)).catch(reject);
+});
+
+const reportDefinitions = {
+  conversations: {
+    handler: getConversationReport,
+    title: 'Conversation report',
+    columns: [
+      { key: 'metric', header: 'Metric', width: 32 },
+      { key: 'value', header: 'Value', width: 22 }
+    ],
+    rows: (data) => [
+      ['Total conversations', data.totals.conversations], ['New conversations', data.status.new],
+      ['Open conversations', data.status.open], ['Closed conversations', data.status.closed],
+      ['Unanswered conversations', data.totals.unanswered], ['Unassigned conversations', data.totals.unassigned],
+      ['Incoming messages', data.messages.incoming], ['Outgoing messages', data.messages.outgoing],
+      ...data.channels.map((item) => [`${item.channel} conversations`, item.count])
+    ].map(([metric, value]) => ({ metric, value })),
+    summary: (data) => [['Conversations', data.totals.conversations], ['Messages', data.messages.total]]
+  },
+  'response-times': {
+    handler: getResponseTimeReport,
+    title: 'Response time report',
+    columns: [
+      { key: 'customer', header: 'Customer', width: 28 }, { key: 'phone', header: 'Phone number', width: 20 },
+      { key: 'channel', header: 'Channel' }, { key: 'started', header: 'Started at', width: 24 },
+      { key: 'first_response', header: 'First response' }, { key: 'average_response', header: 'Average response' },
+      { key: 'resolution', header: 'Resolution time' }, { key: 'status', header: 'Status' }
+    ],
+    rows: (data) => data.conversations.map((row) => ({ customer: row.contact.name, phone: row.contact.phone_number,
+      channel: row.channel, started: new Date(row.started_at).toISOString(), first_response: row.answered ? humanDuration(row.first_response_ms) : 'Unanswered',
+      average_response: humanDuration(row.average_response_ms), resolution: humanDuration(row.resolution_ms), status: row.status })),
+    summary: (data) => [['Conversations', data.summary.conversations], ['Answered', data.summary.answered], ['Unanswered', data.summary.unanswered],
+      ['Average first response', humanDuration(data.summary.average_first_response_ms)], ['Average response', humanDuration(data.summary.average_response_ms)],
+      ['Average resolution', humanDuration(data.summary.average_resolution_ms)]]
+  },
+  'agent-performance': {
+    handler: getAgentPerformanceReport,
+    title: 'Agent performance report',
+    columns: [
+      { key: 'agent', header: 'Agent', width: 26 }, { key: 'email', header: 'Email', width: 30 }, { key: 'team', header: 'Team', width: 24 },
+      { key: 'assigned', header: 'Assigned' }, { key: 'closed', header: 'Closed' }, { key: 'first_response', header: 'First response' },
+      { key: 'average_response', header: 'Average response' }, { key: 'transfers_in', header: 'Transfers in' },
+      { key: 'transfers_out', header: 'Transfers out' }, { key: 'transfers_total', header: 'Total transferred' }
+    ],
+    rows: (data) => data.agents.map((row) => ({ agent: row.agent.name, email: row.agent.email, team: row.agent.team_name || 'No team',
+      assigned: row.conversations_assigned, closed: row.conversations_closed, first_response: humanDuration(row.average_first_response_ms),
+      average_response: humanDuration(row.average_response_ms), transfers_in: row.transfers_in, transfers_out: row.transfers_out, transfers_total: row.transfers_total })),
+    summary: (data) => [['Agents', data.summary.agents], ['Assigned conversations', data.summary.conversations_assigned],
+      ['Closed conversations', data.summary.conversations_closed], ['Transfers', data.summary.transfers]]
+  }
+};
+
+export const exportReport = async (req, res) => {
+  try {
+    const definition = reportDefinitions[req.params.report];
+    const format = String(req.query.format || '').toLowerCase();
+    if (!definition) return res.status(404).json({ success: false, error: 'Report not found' });
+    if (!['csv', 'xlsx'].includes(format)) return res.status(400).json({ success: false, error: 'Choose CSV or XLSX format' });
+    const data = await captureReport(definition.handler, req);
+    const rows = definition.rows(data);
+    if (rows.length > 10000) return res.status(413).json({ success: false, error: 'This export is too large. Choose a shorter date range or more filters.' });
+    const filterRows = Object.entries(req.query).filter(([key, value]) => key !== 'format' && value).map(([key, value]) => [key.replaceAll('_', ' '), String(value)]);
+    const date = new Date().toISOString().slice(0, 10);
+    const filename = `wazely-${req.params.report}-${date}.${format}`;
+    const buffer = format === 'csv'
+      ? createCsv(definition.columns, rows)
+      : await createWorkbook({ title: definition.title, columns: definition.columns, rows, summary: definition.summary(data), filters: filterRows });
+    res.setHeader('Content-Type', format === 'csv' ? 'text/csv; charset=utf-8' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    return res.send(buffer);
+  } catch (error) {
+    console.error('Report export failed:', error);
+    return res.status(error.statusCode || 500).json({ success: false, error: error.statusCode ? error.message : 'Failed to export report' });
   }
 };
 

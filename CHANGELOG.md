@@ -1,5 +1,12 @@
 # Changelog
 
+## Report filters and exports - 2026-11-29
+
+- Add secure CSV and Excel downloads for conversation, response-time and agent-performance reports using the same date, channel, agent, team and workspace filters shown on screen.
+- Add formatted Excel summary and detail sheets so supervisors can review, filter and share report results without reformatting raw data.
+- Protect spreadsheet downloads from formula injection and limit oversized exports so customer data cannot trigger unsafe cells or unbounded files.
+- Keep report downloads behind the existing subscription, analytics and conversation-management access controls with tenant isolation unchanged.
+
 ## Supervisor live view - 2026-11-29
 
 - Add a tenant-isolated supervisor view of current conversations, assignees, teams, channels and latest messages.
