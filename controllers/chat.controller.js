@@ -1,7 +1,7 @@
 import { Message, ChatNote, User, Team, ChatAssignment, ChatTransfer, WhatsappConnection, Contact, Tag, WhatsappPhoneNumber, Role, ContactTag } from '../models/index.js';
 import mongoose from 'mongoose';
 import { getChatIdentifier } from '../utils/chat-identifier.js';
-import { autoAssignChat, assignChatToSpecificAgent, emitChatAssigned, processAssignmentQueue, removeChatFromQueue, resolveChatKeys } from '../utils/agent-assignment.service.js';
+import { autoAssignChat, assignChatToSpecificAgent, emitChatAssigned, processAssignmentQueue, recordAssignmentEvent, removeChatFromQueue, resolveChatKeys } from '../utils/agent-assignment.service.js';
 import { isUserOnline } from '../utils/agent-presence.js';
 import { isInsideShift } from '../utils/agent-shift.js';
 
@@ -982,6 +982,7 @@ export const assignChatToAgent = async (req, res) => {
     let assignment;
 
     if (existingAssignment) {
+      const assignmentChanged = String(existingAssignment.agent_id || '') !== String(agent_id || '') || existingAssignment.status !== 'assigned' || existingAssignment.is_solved;
       existingAssignment.agent_id = agent_id;
       existingAssignment.assigned_by = req.user.id;
       existingAssignment.status = 'assigned';
@@ -990,6 +991,9 @@ export const assignChatToAgent = async (req, res) => {
       existingAssignment.updated_at = new Date();
 
       assignment = await existingAssignment.save();
+      if (agent_id && assignmentChanged) {
+        await recordAssignmentEvent({ ownerId: adminId, contactId: contact._id, assignmentId: assignment._id, agentId: agent_id, source: 'manual' });
+      }
 
       if (agent_id) {
         emitChatAssigned({ ownerId: adminId, agentId: agent_id, contact, whatsappPhoneNumberId: actualPhoneId, source: 'manual' });
@@ -1011,6 +1015,9 @@ export const assignChatToAgent = async (req, res) => {
         whatsapp_phone_number_id: actualPhoneId,
         status: 'assigned'
       });
+      if (agent_id) {
+        await recordAssignmentEvent({ ownerId: adminId, contactId: contact._id, assignmentId: assignment._id, agentId: agent_id, source: 'manual' });
+      }
     }
 
     if (agent_id) {

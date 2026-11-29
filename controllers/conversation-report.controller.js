@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { ChatAssignment, Contact, Message, User } from '../models/index.js';
+import { AgentAssignmentEvent, ChatAssignment, ChatTransfer, Contact, Message, Team, User } from '../models/index.js';
 
 const CHANNELS = ['whatsapp', 'instagram', 'facebook', 'ads', 'telegram', 'twitter'];
 
@@ -264,6 +264,128 @@ export const getResponseTimeReport = async (req, res) => {
     return res.status(500).json({ success: false, error: 'Failed to load response-time report' });
   }
 };
+
+export const getAgentPerformanceReport = async (req, res) => {
+  try {
+    const ownerObjectId = new mongoose.Types.ObjectId(req.user.owner_id);
+    const { start_date, end_date, channel, agent_id, team_id, workspace_id } = req.query;
+    const range = parseRange(start_date, end_date);
+    if (!range) return res.status(400).json({ success: false, error: 'Choose a valid date range of 366 days or less' });
+    if (channel && !CHANNELS.includes(channel)) return res.status(400).json({ success: false, error: 'Invalid channel filter' });
+    if (agent_id && !mongoose.Types.ObjectId.isValid(agent_id)) return res.status(400).json({ success: false, error: 'Invalid agent filter' });
+    if (team_id && !mongoose.Types.ObjectId.isValid(team_id)) return res.status(400).json({ success: false, error: 'Invalid team filter' });
+    if (workspace_id && !mongoose.Types.ObjectId.isValid(workspace_id)) return res.status(400).json({ success: false, error: 'Invalid workspace filter' });
+
+    const agentQuery = { created_by: ownerObjectId, deleted_at: null };
+    if (agent_id) agentQuery._id = agent_id;
+    if (team_id) agentQuery.team_id = team_id;
+    const agents = await User.find(agentQuery).select('_id name email team_id status').sort({ name: 1 }).lean();
+    if (!agents.length) return res.json({ success: true, data: emptyAgentPerformanceReport(range) });
+    const agentIds = agents.map((agent) => agent._id);
+
+    const contactQuery = { created_by: ownerObjectId, deleted_at: null };
+    if (workspace_id) contactQuery.workspace_id = new mongoose.Types.ObjectId(workspace_id);
+    if (channel && channel !== 'ads') contactQuery.source = channel === 'whatsapp' ? { $in: ['whatsapp', 'baileys'] } : channel;
+    const contacts = await Contact.find(contactQuery).select('_id phone_number source').lean();
+    const contactIds = contacts.map((contact) => contact._id);
+    if (!contactIds.length) return res.json({ success: true, data: emptyAgentPerformanceReport(range, agents) });
+
+    const messages = await Message.find({
+      user_id: ownerObjectId,
+      contact_id: { $in: contactIds },
+      deleted_at: null,
+      message_type: { $nin: ['reaction', 'system_messages'] },
+      created_at: { $lte: range.end }
+    }).select('contact_id direction created_at sent_by sender_id metadata.referral.source_type').sort({ contact_id: 1, created_at: 1 }).lean();
+
+    const adContactIds = new Set(messages.filter((message) => message.metadata?.referral?.source_type === 'ad').map((message) => String(message.contact_id)));
+    const scopedContactIds = new Set(contacts
+      .filter((contact) => channel !== 'ads' || adContactIds.has(String(contact._id)))
+      .filter((contact) => channel !== 'whatsapp' || !adContactIds.has(String(contact._id)))
+      .map((contact) => String(contact._id)));
+    const scopedIds = [...scopedContactIds].map((id) => new mongoose.Types.ObjectId(id));
+    if (!scopedIds.length) return res.json({ success: true, data: emptyAgentPerformanceReport(range, agents) });
+
+    const [assignmentEvents, transfers, closures, teams] = await Promise.all([
+      AgentAssignmentEvent.find({ user_id: ownerObjectId, contact_id: { $in: scopedIds }, agent_id: { $in: agentIds }, created_at: { $gte: range.start, $lte: range.end } }).lean(),
+      ChatTransfer.find({ user_id: ownerObjectId, contact_id: { $in: scopedIds }, created_at: { $gte: range.start, $lte: range.end }, $or: [{ from_agent_id: { $in: agentIds } }, { to_agent_id: { $in: agentIds } }] }).lean(),
+      Message.find({ contact_id: { $in: scopedIds }, user_id: { $in: agentIds }, message_type: 'system_messages', content: /^Chat marked as resolved by /, created_at: { $gte: range.start, $lte: range.end } }).select('contact_id user_id created_at').lean(),
+      Team.find({ user_id: ownerObjectId, deleted_at: null }).select('_id name').lean()
+    ]);
+
+    const metrics = new Map(agents.map((agent) => [String(agent._id), {
+      agent: { id: String(agent._id), name: agent.name, email: agent.email, active: agent.status !== false, team_id: agent.team_id ? String(agent.team_id) : null },
+      assignedContacts: new Set(), closedContacts: new Set(), transferInContacts: new Set(), transferOutContacts: new Set(), firstResponses: [], responses: []
+    }]));
+    assignmentEvents.forEach((event) => metrics.get(String(event.agent_id))?.assignedContacts.add(String(event.contact_id)));
+    closures.forEach((event) => metrics.get(String(event.user_id))?.closedContacts.add(String(event.contact_id)));
+    transfers.forEach((transfer) => {
+      metrics.get(String(transfer.from_agent_id))?.transferOutContacts.add(String(transfer.contact_id));
+      metrics.get(String(transfer.to_agent_id))?.transferInContacts.add(String(transfer.contact_id));
+    });
+
+    const byContact = new Map();
+    messages.forEach((message) => {
+      const key = String(message.contact_id);
+      if (!scopedContactIds.has(key)) return;
+      if (!byContact.has(key)) byContact.set(key, []);
+      byContact.get(key).push(message);
+    });
+    byContact.forEach((conversation) => {
+      const firstInboundIndex = conversation.findIndex((message) => message.direction === 'inbound' && message.created_at >= range.start && message.created_at <= range.end);
+      if (firstInboundIndex < 0) return;
+      const scoped = conversation.slice(firstInboundIndex).filter((message) => message.created_at <= range.end);
+      const firstInbound = scoped[0];
+      const actorId = (message) => metrics.has(String(message.sent_by)) ? String(message.sent_by) : (metrics.has(String(message.sender_id)) ? String(message.sender_id) : null);
+      const firstReply = scoped.find((message) => message.direction === 'outbound' && actorId(message));
+      if (firstReply) metrics.get(actorId(firstReply)).firstResponses.push(firstReply.created_at - firstInbound.created_at);
+      let nextReply = null;
+      for (let index = scoped.length - 1; index >= 0; index -= 1) {
+        const message = scoped[index];
+        if (message.direction === 'outbound' && actorId(message)) nextReply = message;
+        if (message.direction === 'inbound' && nextReply) metrics.get(actorId(nextReply)).responses.push(nextReply.created_at - message.created_at);
+      }
+    });
+
+    const teamNames = new Map(teams.map((team) => [String(team._id), team.name]));
+    const rows = [...metrics.values()].map((item) => ({
+      agent: { ...item.agent, team_name: item.agent.team_id ? teamNames.get(item.agent.team_id) || null : null },
+      conversations_assigned: item.assignedContacts.size,
+      conversations_closed: item.closedContacts.size,
+      average_first_response_ms: average(item.firstResponses),
+      average_response_ms: average(item.responses),
+      transfers_in: item.transferInContacts.size,
+      transfers_out: item.transferOutContacts.size,
+      transfers_total: new Set([...item.transferInContacts, ...item.transferOutContacts]).size
+    }));
+    const allFirstResponses = [...metrics.values()].flatMap((item) => item.firstResponses);
+    const allResponses = [...metrics.values()].flatMap((item) => item.responses);
+    return res.json({
+      success: true,
+      data: {
+        range: { start: range.start, end: range.end },
+        summary: {
+          agents: rows.length,
+          conversations_assigned: rows.reduce((sum, row) => sum + row.conversations_assigned, 0),
+          conversations_closed: rows.reduce((sum, row) => sum + row.conversations_closed, 0),
+          transfers: transfers.length,
+          average_first_response_ms: average(allFirstResponses),
+          average_response_ms: average(allResponses)
+        },
+        agents: rows
+      }
+    });
+  } catch (error) {
+    console.error('Agent-performance report failed:', error);
+    return res.status(500).json({ success: false, error: 'Failed to load agent-performance report' });
+  }
+};
+
+const emptyAgentPerformanceReport = (range, agents = []) => ({
+  range: { start: range.start, end: range.end },
+  summary: { agents: agents.length, conversations_assigned: 0, conversations_closed: 0, transfers: 0, average_first_response_ms: null, average_response_ms: null },
+  agents: agents.map((agent) => ({ agent: { id: String(agent._id), name: agent.name, email: agent.email, active: agent.status !== false, team_id: agent.team_id ? String(agent.team_id) : null, team_name: null }, conversations_assigned: 0, conversations_closed: 0, average_first_response_ms: null, average_response_ms: null, transfers_in: 0, transfers_out: 0, transfers_total: 0 }))
+});
 
 const emptyResponseTimeReport = (range) => ({
   range: { start: range.start, end: range.end },

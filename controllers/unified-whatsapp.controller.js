@@ -671,6 +671,7 @@ export const sendMessage = async (req, res) => {
       const newMessage = await Message.create({
         workspace_id: wsId || connection.workspace_id,
         user_id: userId,
+        sent_by: senderId,
         contact_id: contact ? contact._id : undefined,
         platform: platform,
         provider: platform,
@@ -1131,6 +1132,7 @@ export const sendMessage = async (req, res) => {
           const newMessage = await Message.create({
             workspace_id: workspaceId,
             user_id: userId,
+            sent_by: senderId,
             contact_id: contactDoc._id,
             platform: platform,
             provider: platform,
@@ -1358,6 +1360,7 @@ export const sendMessage = async (req, res) => {
       });
     }
 
+    await Message.updateOne({ _id: messageId }, { $set: { sent_by: senderId } });
     const savedMessage = await Message.findById(messageId).lean();
 
     if (!savedMessage) {

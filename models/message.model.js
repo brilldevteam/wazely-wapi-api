@@ -36,6 +36,12 @@ const messageSchema = new mongoose.Schema({
     ref: 'User',
     default: null
   },
+  sent_by: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null,
+    index: true
+  },
   workspace_id: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Workspace',

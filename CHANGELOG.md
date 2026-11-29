@@ -1,5 +1,13 @@
 # Changelog
 
+## Agent performance reports - 2026-11-29
+
+- Add tenant-isolated agent performance reporting for assigned and closed conversations, response times and conversation transfers.
+- Add date, channel, agent, team and workspace filters so supervisors can review the relevant staff and conversations.
+- Add permanent assignment history so automatic, manual, queued and transferred assignments remain attributable after a conversation changes hands.
+- Add exact agent attribution to newly sent messages so response-time credit follows the person who replied rather than the current assignee.
+- Keep older unavailable agent attribution unreported instead of crediting work to the wrong person.
+
 ## Response-time reports - 2026-11-28
 
 - Add tenant-isolated first-response, average-response and resolution-time reporting with the existing date, channel, agent, team and workspace filters.

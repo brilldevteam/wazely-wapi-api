@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { User, Team, Role, ChatAssignment, Contact, WhatsappPhoneNumber, WabaConfiguration, AssignmentQueue } from '../models/index.js';
+import { User, Team, Role, ChatAssignment, AgentAssignmentEvent, Contact, WhatsappPhoneNumber, WabaConfiguration, AssignmentQueue } from '../models/index.js';
 import { getChatIdentifier } from './chat-identifier.js';
 import { getIO, isUserOnline } from './agent-presence.js';
 import { isInsideShift } from './agent-shift.js';
@@ -326,17 +326,32 @@ export const getWaitingSinceByContact = async (ownerId, contactIds) => {
 // ---------------------------------------------------------------------------
 
 /** Saves the assignment under the chat's keys (updates the existing record or creates one). */
-const writeAssignment = async ({ keys, agentId, ownerId }) => {
+export const recordAssignmentEvent = async ({ ownerId, contactId, assignmentId, agentId, source = 'automatic' }) => {
+  const agent = await User.findOne({ _id: agentId, created_by: ownerId, deleted_at: null }).select('team_id').lean();
+  if (!agent || !contactId) return null;
+  return AgentAssignmentEvent.create({
+    user_id: ownerId,
+    contact_id: contactId,
+    chat_assignment_id: assignmentId || null,
+    agent_id: agentId,
+    team_id: agent.team_id || null,
+    source: ['automatic', 'automation', 'manual', 'transfer', 'queue'].includes(source) ? source : 'automatic'
+  });
+};
+
+const writeAssignment = async ({ keys, agentId, ownerId, source }) => {
   const existing = await ChatAssignment.findOne(keys.chatMatch).sort({ updated_at: -1 });
+  const changed = !existing || String(existing.agent_id || '') !== String(agentId) || existing.status !== 'assigned' || existing.is_solved;
   if (existing) {
     existing.agent_id = agentId;
     existing.assigned_by = ownerId;
     existing.status = 'assigned';
     existing.is_solved = false;
     await existing.save();
+    if (changed) await recordAssignmentEvent({ ownerId, contactId: keys.contact?._id, assignmentId: existing._id, agentId, source });
     return existing;
   }
-  return ChatAssignment.create({
+  const created = await ChatAssignment.create({
     sender_number: keys.contactIdentifier,
     receiver_number: keys.businessNumber,
     agent_id: agentId,
@@ -345,6 +360,8 @@ const writeAssignment = async ({ keys, agentId, ownerId }) => {
     status: 'assigned',
     is_solved: false
   });
+  await recordAssignmentEvent({ ownerId, contactId: keys.contact?._id, assignmentId: created._id, agentId, source });
+  return created;
 };
 
 /** The assignment itself. Callers must hold the owner lock. */
@@ -403,7 +420,7 @@ const assignChatCore = async ({
     return { assigned: false, agentId: null, reason, queued };
   }
 
-  await writeAssignment({ keys, agentId: agent._id, ownerId });
+  await writeAssignment({ keys, agentId: agent._id, ownerId, source });
   if (tracker) await tracker.model.updateOne({ _id: tracker.id }, { $set: { round_robin_last_agent_id: agent._id } });
   await dequeueChat(ownerId, keys);
   emitChatAssigned({ ownerId, agentId: agent._id, contact: keys.contact, whatsappPhoneNumberId: keys.phoneId, source });
@@ -520,7 +537,7 @@ export const assignChatToSpecificAgent = ({ ownerId, agentId, contactId, contact
       return { assigned: false, kept: true, agentId: String(agentId), reason: 'already_with_agent' };
     }
 
-    await writeAssignment({ keys, agentId, ownerId });
+    await writeAssignment({ keys, agentId, ownerId, source });
     await dequeueChat(ownerId, keys);
     emitChatAssigned({ ownerId, agentId, contact: keys.contact, whatsappPhoneNumberId: keys.phoneId, source });
     return { assigned: true, agentId: String(agentId) };
