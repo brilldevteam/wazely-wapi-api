@@ -1,5 +1,15 @@
 # Changelog
 
+## QA fixes - 2026-11-29
+
+- Fix shared-inbox assignment details so agents can identify and work on conversations assigned to them.
+- Stop agents from opening supervisor reports or exporting customer phone numbers and coworker performance data.
+- Stop agents from clearing, deleting, pinning, snoozing, resolving or reassigning conversations owned by coworkers.
+- Fix supervisor searches containing punctuation and limit live monitoring to recent activity to prevent avoidable full-history processing.
+- Fix reopened conversations so old closure events are not reported as a current resolution time.
+- Improve workspace report isolation and attach new manual and outbound contacts to their selected workspace.
+- Change agent report filters to use permanent assignment history so closed and transferred conversations remain included.
+
 ## Report filters and exports - 2026-11-29
 
 - Add secure CSV and Excel downloads for conversation, response-time and agent-performance reports using the same date, channel, agent, team and workspace filters shown on screen.

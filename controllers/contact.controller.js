@@ -1,4 +1,4 @@
-import { Contact, CustomField, User, Tag, ImportJob, Role } from '../models/index.js';
+import { Contact, CustomField, User, Tag, ImportJob, Role, Workspace } from '../models/index.js';
 import mongoose from 'mongoose';
 import * as segmentService from '../services/segment.service.js';
 import * as funnelService from '../services/funnel.service.js';
@@ -243,6 +243,12 @@ export const createContact = async (req, res) => {
     const status = statusInput === '' ? 'lead' : statusInput;
     const source = sourceInput === '' ? 'whatsapp' : sourceInput;
     const userId = req.user.owner_id;
+    const requestedWorkspaceId = req.body.workspace_id || req.headers['x-workspace-id'] || null;
+    if (requestedWorkspaceId) {
+      if (!mongoose.Types.ObjectId.isValid(requestedWorkspaceId)) return res.status(400).json({ success: false, message: 'Invalid workspace' });
+      const workspaceExists = await Workspace.exists({ _id: requestedWorkspaceId, user_id: userId, deleted_at: null });
+      if (!workspaceExists) return res.status(403).json({ success: false, message: 'Workspace access is required' });
+    }
 
     if (!phone_number || !name) {
       return res.status(400).json({
@@ -329,7 +335,8 @@ export const createContact = async (req, res) => {
       status,
       custom_fields,
       user_id: userId,
-      created_by: req.user.id
+      created_by: req.user.id,
+      workspace_id: requestedWorkspaceId
     });
 
     if (req.body.segments && Array.isArray(req.body.segments)) {

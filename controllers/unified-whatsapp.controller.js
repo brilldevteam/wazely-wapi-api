@@ -2,7 +2,7 @@ import unifiedWhatsAppService, { PROVIDER_TYPES } from '../services/whatsapp/uni
 import businessApiProvider from '../services/whatsapp/providers/business-api.provider.js';
 import { syncWabaAndPhoneStatus } from '../services/whatsapp-status-monitor.service.js';
 import { getWhatsAppTypeFromMime } from '../utils/uploadMediaToWhatsapp.js';
-import { Message, ContactTag, ChatNote, WhatsappWaba, WhatsappPhoneNumber, Contact, Tag, ChatAssignment, User, TelegramConnection, InstagramConnection, FacebookConnection, TwitterConnection, FacebookPage, Template, Submission } from '../models/index.js';
+import { Message, ContactTag, ChatNote, WhatsappWaba, WhatsappPhoneNumber, Contact, Tag, ChatAssignment, User, Role, TelegramConnection, InstagramConnection, FacebookConnection, TwitterConnection, FacebookPage, Template, Submission } from '../models/index.js';
 import { uploadSingle } from '../utils/upload.js';
 import { Setting } from '../models/index.js';
 const WHATSAPP_JID_SUFFIX = '@s.whatsapp.net';
@@ -72,10 +72,33 @@ const getWorkspacePhoneNumber = async (ownerId, whatsappPhoneNumberId) => {
     .populate('waba_id').lean();
 };
 
+const agentOwnsContact = async (agentId, contact, whatsappPhoneNumberId = null) => {
+  const identifier = getWhatsAppIdentifier(contact);
+  if (!identifier) return false;
+  const query = {
+    agent_id: agentId,
+    is_solved: { $ne: true },
+    $and: [
+      { $or: [{ status: 'assigned' }, { status: { $exists: false } }] },
+      { $or: [{ sender_number: identifier }, { receiver_number: identifier }] }
+    ]
+  };
+  if (whatsappPhoneNumberId) query.whatsapp_phone_number_id = String(whatsappPhoneNumberId);
+  return Boolean(await ChatAssignment.exists(query));
+};
+
+const rejectCoworkerMutation = async (req, res, contact, whatsappPhoneNumberId = null) => {
+  if (req.user.role !== 'agent' || await agentOwnsContact(req.user.id, contact, whatsappPhoneNumberId)) return false;
+  res.status(403).json({ success: false, error: 'You can only change conversations assigned to you' });
+  return true;
+};
+
 const attachConversationAssignments = async ({ ownerId, currentUserId, chats, whatsappPhoneNumberId, businessNumber }) => {
   if (!chats?.length) return chats;
-  const workspaceAgents = await User.find({ created_by: ownerId, role: 'agent', deleted_at: null })
-    .select('_id').lean();
+  const agentRole = await Role.findOne({ name: 'agent', deleted_at: null }).select('_id').lean();
+  const workspaceAgents = agentRole
+    ? await User.find({ created_by: ownerId, role_id: agentRole._id, deleted_at: null }).select('_id').lean()
+    : [];
   const query = {
     agent_id: { $in: workspaceAgents.map((agent) => agent._id) },
     is_solved: { $ne: true },
@@ -2289,6 +2312,7 @@ export const togglePinChat = async (req, res) => {
       });
     }
 
+    if (await rejectCoworkerMutation(req, res, contact, req.body.whatsapp_phone_number_id)) return;
     contact.is_pinned = !contact.is_pinned;
     await contact.save();
 
@@ -2435,6 +2459,7 @@ export const toggleSnooze = async (req, res) => {
       });
     }
 
+    if (await rejectCoworkerMutation(req, res, contact, req.body.whatsapp_phone_number_id)) return;
     if (is_snoozed !== undefined) {
       contact.is_snoozed = is_snoozed;
     } else {
@@ -3311,12 +3336,13 @@ export const getRecentChats = async (req, res) => {
       if (!mongoose.Types.ObjectId.isValid(agentIdFilter)) {
         return res.status(400).json({ success: false, error: 'Invalid agent filter' });
       }
-      const requestedAgent = await User.findOne({
+      const agentRole = await Role.findOne({ name: 'agent', deleted_at: null }).select('_id').lean();
+      const requestedAgent = agentRole ? await User.findOne({
         _id: agentIdFilter,
         created_by: userId,
-        role: 'agent',
+        role_id: agentRole._id,
         deleted_at: null
-      }).select('_id').lean();
+      }).select('_id').lean() : null;
       if (!requestedAgent) {
         return res.status(400).json({ success: false, error: 'Invalid agent filter' });
       }
@@ -4956,6 +4982,7 @@ export const clearChat = async (req, res) => {
       return res.status(404).json({ success: false, error: 'Contact not found' });
     }
 
+    if (await rejectCoworkerMutation(req, res, contact, connection_id)) return;
     let platform = contact.source || 'whatsapp';
     if (platform === 'baileys') {
       platform = 'whatsapp';
@@ -5110,6 +5137,14 @@ export const deleteChat = async (req, res) => {
         success: false,
         error: 'No valid contact IDs provided'
       });
+    }
+
+    if (req.user.role === 'agent') {
+      const contacts = await Contact.find({ _id: { $in: contactObjectIds }, user_id: userId, deleted_at: null }).lean();
+      const ownership = await Promise.all(contacts.map((contact) => agentOwnsContact(req.user.id, contact, workspace_id)));
+      if (contacts.length !== contactObjectIds.length || ownership.some((owned) => !owned)) {
+        return res.status(403).json({ success: false, error: 'You can only change conversations assigned to you' });
+      }
     }
 
     // 1. Soft delete contacts

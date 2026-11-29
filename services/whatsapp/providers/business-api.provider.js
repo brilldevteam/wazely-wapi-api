@@ -700,6 +700,7 @@ export default class BusinessAPIProvider extends BaseProvider {
           source: 'whatsapp',
           user_id: userId,
           created_by: userId,
+          workspace_id: connection.workspace_id || null,
           status: 'lead',
           deleted_at: null
         };

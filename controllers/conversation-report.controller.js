@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { AgentAssignmentEvent, ChatAssignment, ChatTransfer, Contact, Message, Team, User } from '../models/index.js';
+import { AgentAssignmentEvent, ChatAssignment, ChatTransfer, Contact, Message, Team, User, Workspace } from '../models/index.js';
 import { createCsv, createWorkbook, humanDuration } from '../utils/report-export.js';
 
 const CHANNELS = ['whatsapp', 'instagram', 'facebook', 'ads', 'telegram', 'twitter'];
@@ -16,6 +16,13 @@ const parseRange = (startDate, endDate) => {
 
 const normalizeChannel = (source) => source === 'baileys' ? 'whatsapp' : (source || 'whatsapp');
 
+const workspaceScope = async (ownerObjectId, workspaceId) => {
+  if (!mongoose.Types.ObjectId.isValid(workspaceId)) return { error: 'Invalid workspace filter' };
+  const objectId = new mongoose.Types.ObjectId(workspaceId);
+  const exists = await Workspace.exists({ _id: objectId, user_id: ownerObjectId, deleted_at: null });
+  return exists ? { value: { $in: [objectId, null] } } : { forbidden: true };
+};
+
 export const getConversationReport = async (req, res) => {
   try {
     const ownerId = req.user.owner_id;
@@ -29,10 +36,10 @@ export const getConversationReport = async (req, res) => {
     const ownerObjectId = new mongoose.Types.ObjectId(ownerId);
     const contactQuery = { created_by: ownerObjectId, deleted_at: null };
     if (workspace_id) {
-      if (!mongoose.Types.ObjectId.isValid(workspace_id)) {
-        return res.status(400).json({ success: false, error: 'Invalid workspace filter' });
-      }
-      contactQuery.workspace_id = new mongoose.Types.ObjectId(workspace_id);
+      const scope = await workspaceScope(ownerObjectId, workspace_id);
+      if (scope.error) return res.status(400).json({ success: false, error: scope.error });
+      if (scope.forbidden) return res.status(403).json({ success: false, error: 'Workspace access is required' });
+      contactQuery.workspace_id = scope.value;
     }
     if (channel && channel !== 'ads') contactQuery.source = channel === 'whatsapp' ? { $in: ['whatsapp', 'baileys'] } : channel;
 
@@ -51,13 +58,10 @@ export const getConversationReport = async (req, res) => {
       if (!scopedAgentIds.length) {
         return res.json({ success: true, data: emptyReport(range) });
       }
-      const assignments = await ChatAssignment.find({
-        agent_id: { $in: scopedAgentIds },
-        is_solved: { $ne: true },
-        $or: [{ status: 'assigned' }, { status: { $exists: false } }]
-      }).select('sender_number receiver_number').lean();
-      const numbers = [...new Set(assignments.flatMap((item) => [item.sender_number, item.receiver_number]).filter(Boolean))];
-      contactQuery.phone_number = { $in: numbers };
+      const assignedContactIds = await AgentAssignmentEvent.find({
+        user_id: ownerObjectId, agent_id: { $in: scopedAgentIds }, created_at: { $gte: range.start, $lte: range.end }
+      }).distinct('contact_id');
+      contactQuery._id = { $in: assignedContactIds };
     }
 
     const contacts = await Contact.find(contactQuery)
@@ -154,8 +158,10 @@ export const getResponseTimeReport = async (req, res) => {
     const ownerObjectId = new mongoose.Types.ObjectId(ownerId);
     const contactQuery = { created_by: ownerObjectId, deleted_at: null };
     if (workspace_id) {
-      if (!mongoose.Types.ObjectId.isValid(workspace_id)) return res.status(400).json({ success: false, error: 'Invalid workspace filter' });
-      contactQuery.workspace_id = new mongoose.Types.ObjectId(workspace_id);
+      const scope = await workspaceScope(ownerObjectId, workspace_id);
+      if (scope.error) return res.status(400).json({ success: false, error: scope.error });
+      if (scope.forbidden) return res.status(403).json({ success: false, error: 'Workspace access is required' });
+      contactQuery.workspace_id = scope.value;
     }
     if (channel && channel !== 'ads') contactQuery.source = channel === 'whatsapp' ? { $in: ['whatsapp', 'baileys'] } : channel;
 
@@ -170,16 +176,16 @@ export const getResponseTimeReport = async (req, res) => {
         agentQuery.team_id = team_id;
       }
       const agentIds = await User.find(agentQuery).distinct('_id');
-      const assignments = await ChatAssignment.find({
-        agent_id: { $in: agentIds },
-        $or: [{ status: 'assigned' }, { status: { $exists: false } }]
-      }).select('sender_number receiver_number').lean();
-      contactQuery.phone_number = { $in: [...new Set(assignments.flatMap((item) => [item.sender_number, item.receiver_number]).filter(Boolean))] };
+      const assignedContactIds = await AgentAssignmentEvent.find({
+        user_id: ownerObjectId, agent_id: { $in: agentIds }, created_at: { $gte: range.start, $lte: range.end }
+      }).distinct('contact_id');
+      contactQuery._id = { $in: assignedContactIds };
     }
 
     const contacts = await Contact.find(contactQuery).select('_id name phone_number source chat_status resolved_at').lean();
     const contactIds = contacts.map((contact) => contact._id);
     if (!contactIds.length) return res.json({ success: true, data: emptyResponseTimeReport(range) });
+    const reportActorIds = [ownerObjectId, ...await User.find({ created_by: ownerObjectId, deleted_at: null }).distinct('_id')];
 
     const [messages, legacyResolutionEvents] = await Promise.all([
       Message.find({
@@ -187,14 +193,15 @@ export const getResponseTimeReport = async (req, res) => {
         contact_id: { $in: contactIds },
         deleted_at: null,
         message_type: { $nin: ['reaction', 'system_messages'] },
-        created_at: { $lte: range.end }
+        created_at: { $gte: range.start, $lte: range.end }
       }).select('contact_id direction created_at metadata.referral.source_type').sort({ contact_id: 1, created_at: 1 }).lean(),
       Message.find({
+        user_id: { $in: reportActorIds },
         contact_id: { $in: contactIds },
         message_type: 'system_messages',
-        content: /^Chat marked as resolved by /,
-        created_at: { $lte: range.end }
-      }).select('contact_id created_at').sort({ created_at: -1 }).lean()
+        content: /^Chat marked as (resolved|open) by /,
+        created_at: { $gte: range.start, $lte: range.end }
+      }).select('contact_id content created_at').sort({ created_at: -1 }).lean()
     ]);
 
     const byContact = new Map();
@@ -206,7 +213,7 @@ export const getResponseTimeReport = async (req, res) => {
     const legacyResolvedAt = new Map();
     legacyResolutionEvents.forEach((event) => {
       const key = String(event.contact_id);
-      if (!legacyResolvedAt.has(key)) legacyResolvedAt.set(key, event.created_at);
+      if (!legacyResolvedAt.has(key)) legacyResolvedAt.set(key, event.content.startsWith('Chat marked as resolved by ') ? event.created_at : null);
     });
 
     const rows = [];
@@ -228,7 +235,7 @@ export const getResponseTimeReport = async (req, res) => {
         if (message.direction === 'outbound') nextOutboundAt = message.created_at;
         if (message.direction === 'inbound' && nextOutboundAt) responseTimes.push(nextOutboundAt.getTime() - message.created_at.getTime());
       }
-      const resolvedAt = contact.resolved_at || legacyResolvedAt.get(String(contact._id)) || null;
+      const resolvedAt = contact.chat_status === 'resolved' ? (contact.resolved_at || legacyResolvedAt.get(String(contact._id)) || null) : null;
       const validResolvedAt = resolvedAt && resolvedAt >= firstInbound.created_at ? resolvedAt : null;
       rows.push({
         contact: { id: String(contact._id), name: contact.name, phone_number: contact.phone_number || null },
@@ -285,7 +292,11 @@ export const getAgentPerformanceReport = async (req, res) => {
     const agentIds = agents.map((agent) => agent._id);
 
     const contactQuery = { created_by: ownerObjectId, deleted_at: null };
-    if (workspace_id) contactQuery.workspace_id = new mongoose.Types.ObjectId(workspace_id);
+    if (workspace_id) {
+      const scope = await workspaceScope(ownerObjectId, workspace_id);
+      if (scope.forbidden) return res.status(403).json({ success: false, error: 'Workspace access is required' });
+      contactQuery.workspace_id = scope.value;
+    }
     if (channel && channel !== 'ads') contactQuery.source = channel === 'whatsapp' ? { $in: ['whatsapp', 'baileys'] } : channel;
     const contacts = await Contact.find(contactQuery).select('_id phone_number source').lean();
     const contactIds = contacts.map((contact) => contact._id);
@@ -296,7 +307,7 @@ export const getAgentPerformanceReport = async (req, res) => {
       contact_id: { $in: contactIds },
       deleted_at: null,
       message_type: { $nin: ['reaction', 'system_messages'] },
-      created_at: { $lte: range.end }
+      created_at: { $gte: range.start, $lte: range.end }
     }).select('contact_id direction created_at sent_by sender_id metadata.referral.source_type').sort({ contact_id: 1, created_at: 1 }).lean();
 
     const adContactIds = new Set(messages.filter((message) => message.metadata?.referral?.source_type === 'ad').map((message) => String(message.contact_id)));
@@ -395,17 +406,26 @@ export const getSupervisorLiveView = async (req, res) => {
     if (workspace_id && !mongoose.Types.ObjectId.isValid(workspace_id)) return res.status(400).json({ success: false, error: 'Invalid workspace filter' });
     if (status && !['open', 'resolved'].includes(status)) return res.status(400).json({ success: false, error: 'Invalid status filter' });
     if (assignment && !['assigned', 'unassigned'].includes(assignment)) return res.status(400).json({ success: false, error: 'Invalid assignment filter' });
+    const days = req.query.days === undefined ? 7 : Number.parseInt(req.query.days, 10);
+    if (!Number.isInteger(days) || days < 1 || days > 30) return res.status(400).json({ success: false, error: 'Days must be between 1 and 30' });
+    const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
 
     const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
     const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 30));
     const contactQuery = { created_by: ownerObjectId, deleted_at: null };
-    if (workspace_id) contactQuery.workspace_id = new mongoose.Types.ObjectId(workspace_id);
+    if (workspace_id) {
+      const scope = await workspaceScope(ownerObjectId, workspace_id);
+      if (scope.forbidden) return res.status(403).json({ success: false, error: 'Workspace access is required' });
+      contactQuery.workspace_id = scope.value;
+    }
     if (status) contactQuery.chat_status = status;
     if (channel && channel !== 'ads') contactQuery.source = channel === 'whatsapp' ? { $in: ['whatsapp', 'baileys'] } : channel;
-    if (search?.trim()) contactQuery.$or = [
-      { name: { $regex: search.trim(), $options: 'i' } },
-      { phone_number: { $regex: search.trim(), $options: 'i' } }
-    ];
+    if (search?.trim()) {
+      const trimmedSearch = String(search).trim();
+      if (trimmedSearch.length > 100) return res.status(400).json({ success: false, error: 'Search must be 100 characters or less' });
+      const escapedSearch = trimmedSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      contactQuery.$or = [{ name: { $regex: escapedSearch, $options: 'i' } }, { phone_number: { $regex: escapedSearch, $options: 'i' } }];
+    }
 
     const [contacts, agents, teams] = await Promise.all([
       Contact.find(contactQuery).select('_id name phone_number telegram_chat_id facebook_page_scoped_id instagram_scoped_id twitter_user_id source chat_status workspace_id').lean(),
@@ -417,7 +437,7 @@ export const getSupervisorLiveView = async (req, res) => {
     const agentIds = agents.map((agent) => agent._id);
     const [messageRows, assignments] = await Promise.all([
       Message.aggregate([
-        { $match: { user_id: ownerObjectId, contact_id: { $in: contactIds }, deleted_at: null, message_type: { $nin: ['reaction', 'system_messages'] } } },
+        { $match: { user_id: ownerObjectId, contact_id: { $in: contactIds }, deleted_at: null, message_type: { $nin: ['reaction', 'system_messages'] }, created_at: { $gte: since } } },
         { $sort: { created_at: 1 } },
         { $group: {
           _id: '$contact_id',

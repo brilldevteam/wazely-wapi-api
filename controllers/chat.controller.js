@@ -10,6 +10,20 @@ const handOutWaitingChats = (ownerId) => {
   processAssignmentQueue({ ownerId }).catch((error) => console.error('[assignment-queue] Hand-out failed:', error.message));
 };
 
+const agentOwnsConversation = async (agentId, contact, whatsappPhoneNumberId) => {
+  const identifier = getChatIdentifier(contact);
+  if (!identifier) return false;
+  return Boolean(await ChatAssignment.exists({
+    agent_id: agentId,
+    whatsapp_phone_number_id: String(whatsappPhoneNumberId),
+    is_solved: { $ne: true },
+    $and: [
+      { $or: [{ status: 'assigned' }, { status: { $exists: false } }] },
+      { $or: [{ sender_number: identifier }, { receiver_number: identifier }] }
+    ]
+  }));
+};
+
 const validateWhatsAppConnection = async (userId, preferredIdentifier = null) => {
   let query = {
     user_id: userId,
@@ -922,6 +936,7 @@ export const assignChatToAgent = async (req, res) => {
   try {
     const { contact_id, whatsapp_phone_number_id, agent_id, chatbot_id } = req.body;
     const adminId = req.user.owner_id;
+    if (req.user.role === 'agent') return res.status(403).json({ success: false, message: 'Use Transfer to move an assigned conversation' });
 
     if (!contact_id || !whatsapp_phone_number_id || (!agent_id && !chatbot_id)) {
       return res.status(400).json({
@@ -930,12 +945,19 @@ export const assignChatToAgent = async (req, res) => {
       });
     }
 
-    const contact = await Contact.findById(contact_id);
+    const contact = await Contact.findOne({ _id: contact_id, created_by: adminId, deleted_at: null });
     if (!contact) {
       return res.status(404).json({
         success: false,
         message: 'Contact not found'
       });
+    }
+
+    if (agent_id) {
+      if (!mongoose.Types.ObjectId.isValid(agent_id)) return res.status(400).json({ success: false, message: 'Invalid agent' });
+      const agentRole = await Role.findOne({ name: 'agent', deleted_at: null }).select('_id').lean();
+      const targetAgent = agentRole ? await User.findOne({ _id: agent_id, created_by: adminId, role_id: agentRole._id, deleted_at: null }).select('_id').lean() : null;
+      if (!targetAgent) return res.status(404).json({ success: false, message: 'Agent is not available' });
     }
 
     let businessPhoneNumber = whatsapp_phone_number_id;
@@ -1061,6 +1083,10 @@ export const unassignChatFromAgent = async (req, res) => {
       });
     }
 
+    if (req.user.role === 'agent' && !await agentOwnsConversation(req.user.id, contact, whatsapp_phone_number_id)) {
+      return res.status(403).json({ success: false, message: 'You can only change conversations assigned to you' });
+    }
+
     let businessPhoneNumber = whatsapp_phone_number_id;
     let actualPhoneId = whatsapp_phone_number_id;
 
@@ -1155,6 +1181,10 @@ export const updateChatStatus = async (req, res) => {
         success: false,
         message: 'Contact not found'
       });
+    }
+
+    if (req.user.role === 'agent' && !await agentOwnsConversation(req.user.id, contact, whatsapp_phone_number_id)) {
+      return res.status(403).json({ success: false, message: 'You can only change conversations assigned to you' });
     }
 
     let phoneNumber = null;
