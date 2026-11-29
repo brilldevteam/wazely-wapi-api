@@ -15,7 +15,7 @@ const response = () => ({
 
 test('agents inherit workspace AI configuration without receiving another workspace configuration', async () => {
   const databaseName = `wapi_agent_translation_${process.pid}_${Date.now()}`;
-  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false });
+  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false, autoCreate: false });
 
   try {
     const ownerA = await User.create({ name: 'Owner A', email: 'translation-owner-a@test.local' });
@@ -46,7 +46,7 @@ test('agents inherit workspace AI configuration without receiving another worksp
 
 test('translation rejects unsupported languages before contacting an AI provider', async () => {
   const databaseName = `wapi_agent_translation_validation_${process.pid}_${Date.now()}`;
-  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false });
+  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false, autoCreate: false });
 
   try {
     const owner = await User.create({ name: 'Owner', email: 'translation-validation@test.local' });
@@ -80,7 +80,7 @@ test('agent translation uses the owner model and records usage against the owner
 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
-  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false });
+  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false, autoCreate: false });
 
   try {
     const owner = await User.create({ name: 'Owner', email: 'translation-e2e-owner@test.local' });

@@ -1,5 +1,12 @@
 # Changelog
 
+## QA fixes 4 - 2026-11-29
+
+- Stop malformed supervisor searches from causing server errors by rejecting non-text search filters.
+- Fix reopened conversations so only the latest agent assignment becomes active and older assignments remain closed.
+- Stop users from pinning or snoozing contacts belonging to another workspace while preserving normal access to their own contacts.
+- Improve automated test cleanup so temporary databases are not recreated after each test completes.
+
 ## QA fixes 3 - 2026-11-29
 
 - Fix AI reply suggestions for owners and agents so they consistently use the workspace owner's configured model without exposing technical errors or API keys.

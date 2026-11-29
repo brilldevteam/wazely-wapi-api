@@ -2296,7 +2296,10 @@ export const togglePinChat = async (req, res) => {
     let contact = null;
 
     if (contactId) {
-      contact = await Contact.findById(contactId);
+      if (!mongoose.Types.ObjectId.isValid(contactId)) {
+        return res.status(400).json({ success: false, error: 'Invalid contact_id' });
+      }
+      contact = await Contact.findOne({ _id: contactId, created_by: userId, deleted_at: null });
     } else if (phoneNumber) {
       contact = await Contact.findOne({
         phone_number: phoneNumber,
@@ -2445,7 +2448,10 @@ export const toggleSnooze = async (req, res) => {
     let contact = null;
 
     if (contactId) {
-      contact = await Contact.findById(contactId);
+      if (!mongoose.Types.ObjectId.isValid(contactId)) {
+        return res.status(400).json({ success: false, error: 'Invalid contact_id' });
+      }
+      contact = await Contact.findOne({ _id: contactId, created_by: userId, deleted_at: null });
     } else if (phoneNumber) {
       contact = await Contact.findOne({
         phone_number: phoneNumber,

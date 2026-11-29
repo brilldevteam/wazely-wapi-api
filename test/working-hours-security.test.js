@@ -19,7 +19,7 @@ const call = async (handler, { user, body = {}, params = {} }) => {
 
 test('working hours and WABA settings enforce tenant ownership', async () => {
   const databaseName = `wapi_working_hours_security_${process.pid}_${Date.now()}`;
-  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false });
+  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false, autoCreate: false });
   try {
     const ownerA = new mongoose.Types.ObjectId();
     const ownerB = new mongoose.Types.ObjectId();

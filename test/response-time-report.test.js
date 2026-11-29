@@ -8,7 +8,7 @@ const response = () => ({ statusCode: 200, body: null, status(code) { this.statu
 
 test('response-time report pairs replies, keeps unanswered chats, and uses exact resolution events', async () => {
   const databaseName = `wapi_response_report_${process.pid}_${Date.now()}`;
-  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false });
+  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false, autoCreate: false });
   try {
     const owner = await User.create({ name: 'Response owner', email: 'response-owner@test.local' });
     const answered = await Contact.create({ name: 'Answered', phone_number: '2001', source: 'whatsapp', user_id: owner._id, created_by: owner._id, chat_status: 'resolved' });

@@ -423,6 +423,9 @@ export const getSupervisorLiveView = async (req, res) => {
     }
     if (status) contactQuery.chat_status = status;
     if (channel && channel !== 'ads') contactQuery.source = channel === 'whatsapp' ? { $in: ['whatsapp', 'baileys'] } : channel;
+    if (search !== undefined && typeof search !== 'string') {
+      return res.status(400).json({ success: false, error: 'Invalid search filter' });
+    }
     if (search?.trim()) {
       const trimmedSearch = String(search).trim();
       if (trimmedSearch.length > 100) return res.status(400).json({ success: false, error: 'Search must be 100 characters or less' });

@@ -16,7 +16,7 @@ const response = () => ({
 
 test('suggestReply uses the workspace owner configuration for owners and agents without exposing the API key', async () => {
   const databaseName = `wapi_qa3_ai_${process.pid}_${Date.now()}`;
-  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false });
+  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false, autoCreate: false });
   try {
     const owner = await User.create({ name: 'AI owner', email: 'qa3-ai-owner@test.local' });
     const agent = await User.create({ name: 'AI agent', email: 'qa3-ai-agent@test.local', created_by: owner._id });
@@ -60,7 +60,7 @@ test('suggestReply uses the workspace owner configuration for owners and agents 
 
 test('suggestReply hides provider and runtime error details from users', async () => {
   const databaseName = `wapi_qa3_ai_error_${process.pid}_${Date.now()}`;
-  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false });
+  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false, autoCreate: false });
   try {
     const owner = await User.create({ name: 'AI error owner', email: 'qa3-ai-error@test.local' });
     const modelId = new mongoose.Types.ObjectId();
@@ -101,7 +101,7 @@ test('requireNonAgent denies agents and allows owner and admin roles', () => {
 
 test('reopen ownership follows the latest assignment rather than an older solved assignment', async () => {
   const databaseName = `wapi_qa3_reopen_${process.pid}_${Date.now()}`;
-  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false });
+  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false, autoCreate: false });
   try {
     const owner = await User.create({ name: 'Assignment owner', email: 'qa3-assignment-owner@test.local' });
     const agentA = await User.create({ name: 'Agent A', email: 'qa3-agent-a@test.local', created_by: owner._id });
@@ -120,7 +120,7 @@ test('reopen ownership follows the latest assignment rather than an older solved
 
 test('workspaceScope includes legacy null-workspace data only for the oldest workspace', async () => {
   const databaseName = `wapi_qa3_workspace_${process.pid}_${Date.now()}`;
-  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false });
+  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false, autoCreate: false });
   try {
     const owner = await User.create({ name: 'Workspace owner', email: 'qa3-workspace-owner@test.local' });
     const foreign = await User.create({ name: 'Foreign owner', email: 'qa3-workspace-foreign@test.local' });

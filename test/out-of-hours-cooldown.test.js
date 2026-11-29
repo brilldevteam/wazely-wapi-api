@@ -6,7 +6,7 @@ import { claimOutOfHoursReply, OUT_OF_HOURS_REPLY_COOLDOWN_MS } from '../utils/a
 
 test('out-of-hours reply claim is atomic and becomes available after cooldown', async () => {
   const databaseName = `wapi_out_of_hours_cooldown_${process.pid}_${Date.now()}`;
-  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false });
+  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false, autoCreate: false });
   try {
     const ownerId = new mongoose.Types.ObjectId();
     const contact = await Contact.create({

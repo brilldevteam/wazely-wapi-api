@@ -1241,17 +1241,17 @@ export const updateChatStatus = async (req, res) => {
         { is_solved: true }
       );
     } else {
-      await ChatAssignment.updateMany(
-        {
-          whatsapp_phone_number_id: String(whatsapp_phone_number_id),
-          $or: [
-            { sender_number: chatIdentifier, receiver_number: myPhoneNumber },
-            { sender_number: myPhoneNumber, receiver_number: chatIdentifier }
-          ],
-          status: 'assigned'
-        },
-        { is_solved: false }
-      );
+      const latestAssignment = await ChatAssignment.findOne({
+        whatsapp_phone_number_id: String(whatsapp_phone_number_id),
+        $or: [
+          { sender_number: chatIdentifier, receiver_number: myPhoneNumber },
+          { sender_number: myPhoneNumber, receiver_number: chatIdentifier }
+        ],
+        status: 'assigned'
+      }).sort({ updated_at: -1 }).select('_id');
+      if (latestAssignment) {
+        await ChatAssignment.updateOne({ _id: latestAssignment._id }, { is_solved: false });
+      }
     }
 
     if (status === 'resolved') handOutWaitingChats(userId);
