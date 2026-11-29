@@ -29,7 +29,7 @@ test('more than six ranges is rejected', () => assert.match(validateShiftSchedul
 test('shift names over 100 characters are rejected', () => assert.match(validateShiftSchedule(schedule({ name: 'x'.repeat(101) })), /100/i));
 test('all-day shift saves and reads back through the model', async () => {
   const databaseName = `wapi_agent_shift_test_${process.pid}_${Date.now()}`;
-  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`);
+  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false });
   try {
     const created = await AgentShift.create({ ...schedule({ monday: { enabled: true, ranges: [{ start: '00:00', end: '24:00' }] } }), user_id: new mongoose.Types.ObjectId() });
     const saved = await AgentShift.findById(created._id).lean();

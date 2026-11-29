@@ -20,7 +20,7 @@ const allDays = (ranges, status = 'active') => ({
 
 test('real assignment service preserves round-robin and shift eligibility', async () => {
   const databaseName = `wapi_assignment_test_${process.pid}_${Date.now()}`;
-  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`);
+  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false });
   try {
     const role = await Role.create({ name: 'agent' });
     const owner = await User.create({ name: 'Owner', email: 'owner@test.local', status: true });

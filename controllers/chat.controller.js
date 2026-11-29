@@ -10,19 +10,23 @@ const handOutWaitingChats = (ownerId) => {
   processAssignmentQueue({ ownerId }).catch((error) => console.error('[assignment-queue] Hand-out failed:', error.message));
 };
 
-const agentOwnsConversation = async (agentId, contact, whatsappPhoneNumberId, includeSolved = false) => {
+export const agentOwnsConversation = async (agentId, contact, whatsappPhoneNumberId, includeSolved = false) => {
   const identifier = getChatIdentifier(contact);
   if (!identifier) return false;
   const query = {
-    agent_id: agentId,
     $and: [
       { $or: [{ status: 'assigned' }, { status: { $exists: false } }] },
       { $or: [{ sender_number: identifier }, { receiver_number: identifier }] }
     ]
   };
   if (whatsappPhoneNumberId) query.whatsapp_phone_number_id = String(whatsappPhoneNumberId);
-  if (!includeSolved) query.is_solved = { $ne: true };
-  return Boolean(await ChatAssignment.exists(query).sort({ updated_at: -1 }));
+  if (includeSolved) {
+    const latestAssignment = await ChatAssignment.findOne(query).sort({ updated_at: -1 }).select('agent_id').lean();
+    return String(latestAssignment?.agent_id || '') === String(agentId);
+  }
+  query.agent_id = agentId;
+  query.is_solved = { $ne: true };
+  return Boolean(await ChatAssignment.exists(query));
 };
 
 const validateWhatsAppConnection = async (userId, preferredIdentifier = null) => {

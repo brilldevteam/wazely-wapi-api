@@ -27,7 +27,7 @@ const callTransfer = async (user, body) => {
 
 test('conversation transfers are tenant-safe, audited, and queue unavailable teams', async () => {
   const databaseName = `wapi_conversation_transfer_${process.pid}_${Date.now()}`;
-  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`);
+  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false });
   try {
     const agentRole = await Role.create({ name: 'agent' });
     const ownerA = await User.create({ name: 'Owner A', email: 'transfer-owner-a@test.local' });

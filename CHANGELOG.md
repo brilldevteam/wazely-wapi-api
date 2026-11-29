@@ -1,5 +1,12 @@
 # Changelog
 
+## QA fixes 3 - 2026-11-29
+
+- Fix AI reply suggestions for owners and agents so they consistently use the workspace owner's configured model without exposing technical errors or API keys.
+- Fix legacy contact reporting so records without a workspace belong only to the owner's oldest workspace.
+- Stop agents from reopening a conversation after its latest assignment has moved to another agent.
+- Improve automated QA coverage for supervisor access, workspace isolation, AI configuration and conversation ownership while ensuring temporary test databases leave no indexes behind.
+
 ## QA fixes 2 - 2026-11-29
 
 - Stop agents from assigning chatbots, tags or notes to conversations owned by coworkers.

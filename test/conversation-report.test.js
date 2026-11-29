@@ -8,7 +8,7 @@ const response = () => ({ statusCode: 200, body: null, status(code) { this.statu
 
 test('conversation report calculates workspace metrics and excludes another tenant', async () => {
   const databaseName = `wapi_conversation_report_${process.pid}_${Date.now()}`;
-  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`);
+  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false });
   try {
     const owner = await User.create({ name: 'Report owner', email: 'report-owner@test.local' });
     const foreignOwner = await User.create({ name: 'Foreign owner', email: 'report-foreign@test.local' });

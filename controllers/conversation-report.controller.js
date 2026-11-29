@@ -16,12 +16,12 @@ const parseRange = (startDate, endDate) => {
 
 const normalizeChannel = (source) => source === 'baileys' ? 'whatsapp' : (source || 'whatsapp');
 
-const workspaceScope = async (ownerObjectId, workspaceId) => {
+export const workspaceScope = async (ownerObjectId, workspaceId) => {
   if (!mongoose.Types.ObjectId.isValid(workspaceId)) return { error: 'Invalid workspace filter' };
   const objectId = new mongoose.Types.ObjectId(workspaceId);
   const exists = await Workspace.exists({ _id: objectId, user_id: ownerObjectId, deleted_at: null });
   if (!exists) return { forbidden: true };
-  const oldest = await Workspace.findOne({ user_id: ownerObjectId, deleted_at: null }).sort({ created_at: 1 }).select('_id').lean();
+  const oldest = await Workspace.findOne({ user_id: ownerObjectId, deleted_at: null }).sort({ createdAt: 1, _id: 1 }).select('_id').lean();
   return { value: String(oldest?._id) === String(objectId) ? { $in: [objectId, null] } : objectId };
 };
 

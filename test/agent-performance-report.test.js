@@ -8,7 +8,7 @@ const response = () => ({ statusCode: 200, body: null, status(code) { this.statu
 
 test('agent-performance report attributes assignments, replies, closures and transfers to the acting agents', async () => {
   const databaseName = `wapi_agent_performance_${process.pid}_${Date.now()}`;
-  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`);
+  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false });
   try {
     const owner = await User.create({ name: 'Performance owner', email: 'performance-owner@test.local' });
     const otherOwner = await User.create({ name: 'Other owner', email: 'other-performance-owner@test.local' });

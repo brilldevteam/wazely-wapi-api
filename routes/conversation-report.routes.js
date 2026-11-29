@@ -5,7 +5,7 @@ import { requireSubscription, requirePlanFeature } from '../middlewares/plan-per
 import { checkPermission } from '../middlewares/permission.js';
 
 const router = express.Router();
-const requireNonAgent = (req, res, next) => {
+export const requireNonAgent = (req, res, next) => {
   if (req.user.role === 'agent' || req.user.role_id?.name === 'agent') {
     return res.status(403).json({ success: false, error: 'Supervisor access is required' });
   }

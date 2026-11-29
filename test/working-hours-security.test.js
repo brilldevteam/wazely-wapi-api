@@ -11,7 +11,6 @@ const response = () => ({
   status(code) { this.statusCode = code; return this; },
   json(body) { this.body = body; return this; }
 });
-
 const call = async (handler, { user, body = {}, params = {} }) => {
   const res = response();
   await handler({ user, body, params }, res);
@@ -20,7 +19,7 @@ const call = async (handler, { user, body = {}, params = {} }) => {
 
 test('working hours and WABA settings enforce tenant ownership', async () => {
   const databaseName = `wapi_working_hours_security_${process.pid}_${Date.now()}`;
-  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`);
+  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false });
   try {
     const ownerA = new mongoose.Types.ObjectId();
     const ownerB = new mongoose.Types.ObjectId();
@@ -68,4 +67,3 @@ test('working hours and WABA settings enforce tenant ownership', async () => {
     await mongoose.disconnect();
   }
 });
-

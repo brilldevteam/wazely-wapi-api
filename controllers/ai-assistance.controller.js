@@ -316,7 +316,8 @@ Rules:
 - Ensure all replies are in ${selectedTone} tone
 - Return exactly ${numSuggestions} replies`;
 
-    const aiResponse = await callAIModel(userId, aiModel, apiKey, prompt);
+    const invokeAIModel = req.app?.locals?.callAIModel || callAIModel;
+    const aiResponse = await invokeAIModel(workspaceAi.ownerId, aiModel, apiKey, prompt);
 
     let suggestions;
     try {
@@ -369,25 +370,9 @@ Rules:
   } catch (error) {
     console.error('Suggest reply error:', error);
     
-    let errorMessage = 'Failed to suggest reply.';
-    if (error.response?.data?.error?.message) {
-      errorMessage = `AI Error: ${error.response.data.error.message}`;
-    } else if (error.response?.data?.message) {
-      errorMessage = `AI Error: ${error.response.data.message}`;
-    } else if (error.message) {
-      if (error.message.includes('429')) errorMessage = 'AI Rate limit exceeded. Please try again later.';
-      else if (error.message.includes('timeout')) errorMessage = 'AI request timed out.';
-      else errorMessage = `AI Error: ${error.message}`;
-    }
-
-    if (errorMessage.length > 120) {
-      errorMessage = errorMessage.substring(0, 117) + '...';
-    }
-
     return res.status(500).json({
       success: false,
-      message: errorMessage,
-      error: error.message
+      message: 'Could not generate suggestions. Please try again.'
     });
   }
 };

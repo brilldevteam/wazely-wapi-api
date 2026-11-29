@@ -8,7 +8,7 @@ const response = () => ({ statusCode: 200, body: null, status(code) { this.statu
 
 test('supervisor live view is tenant-safe, identifies attention states, and denies agents', async () => {
   const databaseName = `wapi_supervisor_live_${process.pid}_${Date.now()}`;
-  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`);
+  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false });
   try {
     const owner = await User.create({ name: 'Supervisor owner', email: 'supervisor-owner@test.local' });
     const otherOwner = await User.create({ name: 'Other supervisor owner', email: 'other-supervisor-owner@test.local' });
