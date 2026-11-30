@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
-import { ChatAssignment, Contact, Role, User } from '../models/index.js';
+import { ChatAssignment, Contact, Role, User, WhatsappPhoneNumber, WhatsappWaba } from '../models/index.js';
 import { updateChatStatus } from '../controllers/chat.controller.js';
 import { createContact } from '../controllers/contact.controller.js';
 import { displayChannel, displayLabel, displayStatus, formatBusinessDateTime } from '../controllers/conversation-report.controller.js';
@@ -17,10 +17,12 @@ test('owner resolve marks every matching current assignment solved even when the
   await withDatabase(`wapi_uat5_resolve_${process.pid}_${Date.now()}`, async () => {
     const owner = await User.create({ name: 'Resolve owner', email: 'uat5-resolve-owner@test.local' });
     const agent = await User.create({ name: 'Resolve agent', email: 'uat5-resolve-agent@test.local', created_by: owner._id });
+    const waba = await WhatsappWaba.create({ user_id: owner._id, name: 'Resolve test WABA' });
+    const phone = await WhatsappPhoneNumber.create({ user_id: owner._id, waba_id: waba._id, phone_number_id: `uat5-${Date.now()}`, display_phone_number: '97460000001' });
     const contact = await Contact.create({ name: 'Resolved customer', phone_number: '70000001', created_by: owner._id, user_id: owner._id });
-    const assignment = await ChatAssignment.create({ sender_number: contact.phone_number, receiver_number: 'real-business-number', agent_id: agent._id, assigned_by: owner._id, whatsapp_phone_number_id: 'phone-id', status: 'assigned', is_solved: false });
+    const assignment = await ChatAssignment.create({ sender_number: contact.phone_number, receiver_number: 'real-business-number', agent_id: agent._id, assigned_by: owner._id, whatsapp_phone_number_id: String(phone._id), status: 'assigned', is_solved: false });
     const res = response();
-    await updateChatStatus({ user: { id: owner._id, owner_id: owner._id, role: 'user', name: 'Owner' }, body: { contact_id: contact._id, whatsapp_phone_number_id: 'phone-id', status: 'resolved' } }, res);
+    await updateChatStatus({ user: { id: owner._id, owner_id: owner._id, role: 'user', name: 'Owner' }, body: { contact_id: contact._id, whatsapp_phone_number_id: String(phone._id), status: 'resolved' } }, res);
     assert.equal(res.statusCode, 200);
     assert.equal((await ChatAssignment.findById(assignment._id).lean()).is_solved, true);
   });

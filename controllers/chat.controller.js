@@ -1200,21 +1200,20 @@ export const updateChatStatus = async (req, res) => {
       return res.status(403).json({ success: false, message: 'You can only change conversations assigned to you' });
     }
 
-    let phoneNumber = null;
-    if (mongoose.Types.ObjectId.isValid(whatsapp_phone_number_id)) {
-      phoneNumber = await WhatsappPhoneNumber.findOne({
-        _id: whatsapp_phone_number_id,
-        user_id: userId,
-        deleted_at: null
-      });
-
-      if (!phoneNumber) {
-        return res.status(404).json({
-          success: false,
-          message: 'WhatsApp phone number not found or you do not own it'
-        });
-      }
+    if (!mongoose.Types.ObjectId.isValid(whatsapp_phone_number_id)) {
+      return res.status(400).json({ success: false, message: 'A valid WhatsApp phone number is required' });
     }
+    const phoneNumber = await WhatsappPhoneNumber.findOne({
+      _id: whatsapp_phone_number_id,
+      user_id: userId,
+      deleted_at: null
+    });
+    if (!phoneNumber) {
+      return res.status(400).json({ success: false, message: 'A valid WhatsApp phone number is required' });
+    }
+
+    const ownerAgentIds = await User.find({ created_by: userId, deleted_at: null }).distinct('_id');
+    const workspaceAssigneeIds = [userId, ...ownerAgentIds];
 
     contact.chat_status = status;
     contact.resolved_at = status === 'resolved' ? new Date() : null;
@@ -1232,6 +1231,7 @@ export const updateChatStatus = async (req, res) => {
       await ChatAssignment.updateMany(
         {
           ...(whatsapp_phone_number_id ? { whatsapp_phone_number_id: String(whatsapp_phone_number_id) } : {}),
+          agent_id: { $in: workspaceAssigneeIds },
           $and: [
             { $or: [{ sender_number: chatIdentifier }, { receiver_number: chatIdentifier }] },
             { $or: [{ status: 'assigned' }, { status: { $exists: false } }] }
@@ -1242,6 +1242,7 @@ export const updateChatStatus = async (req, res) => {
     } else {
       const latestAssignment = await ChatAssignment.findOne({
         whatsapp_phone_number_id: String(whatsapp_phone_number_id),
+        agent_id: { $in: workspaceAssigneeIds },
         $or: [
           { sender_number: chatIdentifier, receiver_number: myPhoneNumber },
           { sender_number: myPhoneNumber, receiver_number: chatIdentifier }

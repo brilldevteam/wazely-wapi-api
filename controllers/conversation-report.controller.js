@@ -563,7 +563,7 @@ const reportDefinitions = {
       { key: 'first_response', header: 'First response' }, { key: 'average_response', header: 'Average response' },
       { key: 'resolution', header: 'Resolution time' }, { key: 'status', header: 'Status' }
     ],
-    rows: (data) => data.conversations.map((row) => ({ customer: row.contact.name, phone: row.contact.phone_number ? (String(row.contact.phone_number).startsWith('+') ? String(row.contact.phone_number) : `+${row.contact.phone_number}`) : '',
+    rows: (data) => data.conversations.map((row) => ({ customer: row.contact.name, phone: row.contact.phone_number ? String(row.contact.phone_number) : '',
       channel: displayChannel(row.channel), started: formatBusinessDateTime(row.started_at), first_response: row.answered ? humanDuration(row.first_response_ms) : 'Unanswered',
       average_response: humanDuration(row.average_response_ms), resolution: humanDuration(row.resolution_ms), status: displayStatus(row.status) })),
     summary: (data) => [['Conversations', data.summary.conversations], ['Answered', data.summary.answered], ['Unanswered', data.summary.unanswered],

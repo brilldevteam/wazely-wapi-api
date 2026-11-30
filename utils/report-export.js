@@ -1,11 +1,13 @@
 import ExcelJS from 'exceljs';
 
 const DANGEROUS_CELL = /^[\t\r ]*[=+\-@]/;
+const PHONE_CELL = /^\+?\d{6,15}$/;
 
 export const safeCell = (value) => {
   if (value === null || value === undefined) return '';
   if (typeof value === 'number' || typeof value === 'boolean') return value;
   const text = value instanceof Date ? value.toISOString() : String(value);
+  if (PHONE_CELL.test(text)) return text;
   return DANGEROUS_CELL.test(text) ? `'${text}` : text;
 };
 

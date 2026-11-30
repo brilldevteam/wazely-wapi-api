@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
-import { ChatAssignment, Contact, User } from '../models/index.js';
+import { ChatAssignment, Contact, User, WhatsappPhoneNumber, WhatsappWaba } from '../models/index.js';
 import { getSupervisorLiveView } from '../controllers/conversation-report.controller.js';
 import { updateChatStatus } from '../controllers/chat.controller.js';
 import { togglePinChat, toggleSnooze } from '../controllers/unified-whatsapp.controller.js';
@@ -38,16 +38,18 @@ test('reopening changes only the latest assignment and does not restore an older
     const owner = await User.create({ name: 'Reopen owner', email: 'qa4-reopen-owner@test.local' });
     const agentA = await User.create({ name: 'Older agent', email: 'qa4-older-agent@test.local', created_by: owner._id });
     const agentB = await User.create({ name: 'Latest agent', email: 'qa4-latest-agent@test.local', created_by: owner._id });
+    const waba = await WhatsappWaba.create({ user_id: owner._id, name: 'Reopen test WABA' });
+    const phone = await WhatsappPhoneNumber.create({ user_id: owner._id, waba_id: waba._id, phone_number_id: `qa4-${Date.now()}`, display_phone_number: 'business' });
     const contact = await Contact.create({ name: 'Reopen customer', phone_number: 'qa4-contact', created_by: owner._id, user_id: owner._id, chat_status: 'resolved', is_pinned: false });
-    const older = await ChatAssignment.create({ sender_number: 'qa4-contact', receiver_number: 'business', agent_id: agentA._id, assigned_by: owner._id, whatsapp_phone_number_id: 'business', status: 'assigned', is_solved: true });
-    const latest = await ChatAssignment.create({ sender_number: 'qa4-contact', receiver_number: 'business', agent_id: agentB._id, assigned_by: owner._id, whatsapp_phone_number_id: 'business', status: 'assigned', is_solved: true });
+    const older = await ChatAssignment.create({ sender_number: 'qa4-contact', receiver_number: 'business', agent_id: agentA._id, assigned_by: owner._id, whatsapp_phone_number_id: String(phone._id), status: 'assigned', is_solved: true });
+    const latest = await ChatAssignment.create({ sender_number: 'qa4-contact', receiver_number: 'business', agent_id: agentB._id, assigned_by: owner._id, whatsapp_phone_number_id: String(phone._id), status: 'assigned', is_solved: true });
     await ChatAssignment.updateOne({ _id: older._id }, { updated_at: new Date('2026-01-01T00:00:00Z') }, { timestamps: false });
     await ChatAssignment.updateOne({ _id: latest._id }, { updated_at: new Date('2026-02-01T00:00:00Z') }, { timestamps: false });
 
     const reopened = response();
     await updateChatStatus({
       user: { id: agentB._id, owner_id: owner._id, role: 'agent', name: 'Latest agent' },
-      body: { contact_id: contact._id, whatsapp_phone_number_id: 'business', status: 'open' }
+      body: { contact_id: contact._id, whatsapp_phone_number_id: String(phone._id), status: 'open' }
     }, reopened);
     assert.equal(reopened.statusCode, 200);
     assert.equal((await ChatAssignment.findById(older._id).lean()).is_solved, true);
@@ -56,7 +58,7 @@ test('reopening changes only the latest assignment and does not restore an older
     const denied = response();
     await togglePinChat({
       user: { id: agentA._id, owner_id: owner._id, role: 'agent' },
-      body: { contact_id: contact._id, whatsapp_phone_number_id: 'business' }
+      body: { contact_id: contact._id, whatsapp_phone_number_id: String(phone._id) }
     }, denied);
     assert.equal(denied.statusCode, 403);
     assert.equal((await Contact.findById(contact._id).lean()).is_pinned, false);

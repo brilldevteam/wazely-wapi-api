@@ -1,5 +1,10 @@
 # Changelog
 
+## UAT fixes 5b - 2026-11-30
+
+- Fix exported phone numbers so CSV and Excel preserve them as plain text without visible apostrophes while retaining formula-injection protection for other fields.
+- Stop conversation resolution and reopening from changing assignments outside the current workspace by requiring an owned WhatsApp number and limiting updates to the owner's team.
+
 ## UAT fixes - 2026-11-30
 
 - Fix conversation reports so resolved conversations are not counted as currently unassigned.
