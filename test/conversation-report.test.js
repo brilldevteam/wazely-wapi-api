@@ -28,7 +28,7 @@ test('conversation report calculates workspace metrics and excludes another tena
     const res = response();
     await getConversationReport({ user: { owner_id: owner._id }, query: { start_date: '2026-11-01', end_date: '2026-11-30' } }, res);
     assert.equal(res.statusCode, 200);
-    assert.deepEqual(res.body.data.totals, { conversations: 2, unanswered: 1, unassigned: 1 });
+    assert.deepEqual(res.body.data.totals, { conversations: 2, unanswered: 1, unassigned: 0 });
     assert.deepEqual(res.body.data.status, { new: 2, open: 1, closed: 1 });
     assert.deepEqual(res.body.data.messages, { incoming: 2, outgoing: 1, total: 3 });
     assert.equal(res.body.data.channels.find((item) => item.channel === 'whatsapp').count, 1);

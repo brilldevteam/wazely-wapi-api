@@ -1,5 +1,13 @@
 # Changelog
 
+## UAT fixes - 2026-11-30
+
+- Fix conversation reports so resolved conversations are not counted as currently unassigned.
+- Keep the handling agent visible on resolved inbox conversations while preserving read-only ownership rules.
+- Fix conversation resolution so matching assignments are consistently marked solved even when stored business-number details differ.
+- Improve CSV and Excel exports with readable filter names, display labels, preserved phone numbers and business-timezone dates.
+- Change agent-created contacts to belong to the workspace owner so owners can manage them normally.
+
 ## QA fixes 4 - 2026-11-29
 
 - Stop malformed supervisor searches from causing server errors by rejecting non-text search filters.

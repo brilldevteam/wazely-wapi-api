@@ -269,7 +269,7 @@ export const createContact = async (req, res) => {
 
     const existingContact = await Contact.findOne({
       phone_number: cleanedPhoneNumber,
-      created_by: req.user.id,
+      created_by: userId,
       deleted_at: null
     });
 
@@ -335,7 +335,7 @@ export const createContact = async (req, res) => {
       status,
       custom_fields,
       user_id: userId,
-      created_by: req.user.id,
+      created_by: userId,
       workspace_id: requestedWorkspaceId
     });
 

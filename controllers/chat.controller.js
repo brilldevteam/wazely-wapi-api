@@ -1231,12 +1231,11 @@ export const updateChatStatus = async (req, res) => {
     } else if (status === 'resolved') {
       await ChatAssignment.updateMany(
         {
-          whatsapp_phone_number_id: String(whatsapp_phone_number_id),
-          $or: [
-            { sender_number: chatIdentifier, receiver_number: myPhoneNumber },
-            { sender_number: myPhoneNumber, receiver_number: chatIdentifier }
-          ],
-          status: 'assigned'
+          ...(whatsapp_phone_number_id ? { whatsapp_phone_number_id: String(whatsapp_phone_number_id) } : {}),
+          $and: [
+            { $or: [{ sender_number: chatIdentifier }, { receiver_number: chatIdentifier }] },
+            { $or: [{ status: 'assigned' }, { status: { $exists: false } }] }
+          ]
         },
         { is_solved: true }
       );

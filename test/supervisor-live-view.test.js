@@ -27,6 +27,7 @@ test('supervisor live view is tenant-safe, identifies attention states, and deni
     assert.equal(res.body.data.summary.conversations, 1);
     assert.equal(res.body.data.summary.unanswered, 1);
     assert.equal(res.body.data.conversations[0].assignment.agent.name, 'Visible agent');
+    assert.equal(res.body.data.conversations[0].channel, 'WhatsApp');
     assert.equal(res.body.data.conversations[0].unread_count, 1);
 
     const denied = response();

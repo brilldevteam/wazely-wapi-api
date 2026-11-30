@@ -93,7 +93,7 @@ const rejectCoworkerMutation = async (req, res, contact, whatsappPhoneNumberId =
   return true;
 };
 
-const attachConversationAssignments = async ({ ownerId, currentUserId, chats, whatsappPhoneNumberId, businessNumber }) => {
+export const attachConversationAssignments = async ({ ownerId, currentUserId, chats, whatsappPhoneNumberId, businessNumber }) => {
   if (!chats?.length) return chats;
   const agentRole = await Role.findOne({ name: 'agent', deleted_at: null }).select('_id').lean();
   const workspaceAgents = agentRole
@@ -101,21 +101,22 @@ const attachConversationAssignments = async ({ ownerId, currentUserId, chats, wh
     : [];
   const query = {
     agent_id: { $in: workspaceAgents.map((agent) => agent._id) },
-    is_solved: { $ne: true },
     $or: [{ status: 'assigned' }, { status: { $exists: false } }]
   };
   if (whatsappPhoneNumberId) query.whatsapp_phone_number_id = whatsappPhoneNumberId;
   const assignments = await ChatAssignment.find(query)
+    .sort({ updated_at: -1 })
     .populate({ path: 'agent_id', select: 'name team_id', populate: { path: 'team_id', select: 'name' } })
     .lean();
   const byNumber = new Map();
   assignments.forEach((item) => {
     const number = item.sender_number === businessNumber ? item.receiver_number : item.sender_number;
-    if (number) byNumber.set(String(number), item);
+    if (number && !byNumber.has(String(number))) byNumber.set(String(number), item);
   });
   return chats.map((chat) => {
     const key = chat.contact?.phone_number || chat.contact?.number;
-    const item = key ? byNumber.get(String(key)) : null;
+    const latestItem = key ? byNumber.get(String(key)) : null;
+    const item = latestItem && (chat.contact?.chat_status === 'resolved' || latestItem.is_solved !== true) ? latestItem : null;
     const agent = item?.agent_id;
     const team = agent?.team_id;
     return {

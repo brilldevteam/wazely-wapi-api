@@ -15,6 +15,15 @@ const parseRange = (startDate, endDate) => {
 };
 
 const normalizeChannel = (source) => source === 'baileys' ? 'whatsapp' : (source || 'whatsapp');
+export const displayLabel = (value) => {
+  const text = String(value || '').replaceAll('_', ' ').toLowerCase();
+  return text ? text[0].toUpperCase() + text.slice(1) : '';
+};
+export const displayChannel = (value) => String(value || '').toLowerCase() === 'whatsapp' ? 'WhatsApp' : displayLabel(value);
+export const displayStatus = (value) => displayLabel(value);
+export const formatBusinessDateTime = (value, timeZone = 'Asia/Qatar') => new Intl.DateTimeFormat('en-GB', {
+  timeZone, year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit'
+}).format(new Date(value));
 
 export const workspaceScope = async (ownerObjectId, workspaceId) => {
   if (!mongoose.Types.ObjectId.isValid(workspaceId)) return { error: 'Invalid workspace filter' };
@@ -124,7 +133,7 @@ export const getConversationReport = async (req, res) => {
       else status.open += 1;
       channels[row.from_ad === 1 ? 'ads' : normalizeChannel(contact.source)] += 1;
       if (row.incoming > 0 && row.last_direction === 'inbound') unanswered += 1;
-      if (!contact.phone_number || !assignedNumbers.has(String(contact.phone_number))) unassigned += 1;
+      if (contact.chat_status !== 'resolved' && (!contact.phone_number || !assignedNumbers.has(String(contact.phone_number)))) unassigned += 1;
     });
 
     firstMessageRows.forEach((row) => {
@@ -475,7 +484,7 @@ export const getSupervisorLiveView = async (req, res) => {
       const fromAd = message.from_ad === 1;
       return {
         contact: { id: String(contact._id), name: contact.name, phone_number: contact.phone_number || null },
-        channel: fromAd ? 'ads' : normalizeChannel(contact.source),
+        channel: displayChannel(fromAd ? 'ads' : normalizeChannel(contact.source)),
         status: contact.chat_status === 'resolved' ? 'resolved' : 'open',
         assignment: agent ? { status: 'assigned', agent: { id: String(agent._id), name: agent.name, email: agent.email }, team: team ? { id: String(team._id), name: team.name } : null } : { status: 'unassigned', agent: null, team: null },
         whatsapp_phone_number_id: assigned?.whatsapp_phone_number_id ? String(assigned.whatsapp_phone_number_id) : null,
@@ -484,7 +493,7 @@ export const getSupervisorLiveView = async (req, res) => {
         unanswered: message.last_message?.direction === 'inbound'
       };
     }).filter(Boolean);
-    if (channel) rows = rows.filter((row) => row.channel === channel);
+    if (channel) rows = rows.filter((row) => row.channel.toLowerCase() === channel);
     if (agent_id) rows = rows.filter((row) => row.assignment.agent?.id === String(agent_id));
     if (team_id) rows = rows.filter((row) => row.assignment.team?.id === String(team_id));
     if (assignment) rows = rows.filter((row) => row.assignment.status === assignment);
@@ -541,7 +550,7 @@ const reportDefinitions = {
       ['Open conversations', data.status.open], ['Closed conversations', data.status.closed],
       ['Unanswered conversations', data.totals.unanswered], ['Unassigned conversations', data.totals.unassigned],
       ['Incoming messages', data.messages.incoming], ['Outgoing messages', data.messages.outgoing],
-      ...data.channels.map((item) => [`${item.channel} conversations`, item.count])
+      ...data.channels.map((item) => [`${displayChannel(item.channel)} conversations`, item.count])
     ].map(([metric, value]) => ({ metric, value })),
     summary: (data) => [['Conversations', data.totals.conversations], ['Messages', data.messages.total]]
   },
@@ -554,9 +563,9 @@ const reportDefinitions = {
       { key: 'first_response', header: 'First response' }, { key: 'average_response', header: 'Average response' },
       { key: 'resolution', header: 'Resolution time' }, { key: 'status', header: 'Status' }
     ],
-    rows: (data) => data.conversations.map((row) => ({ customer: row.contact.name, phone: row.contact.phone_number,
-      channel: row.channel, started: new Date(row.started_at).toISOString(), first_response: row.answered ? humanDuration(row.first_response_ms) : 'Unanswered',
-      average_response: humanDuration(row.average_response_ms), resolution: humanDuration(row.resolution_ms), status: row.status })),
+    rows: (data) => data.conversations.map((row) => ({ customer: row.contact.name, phone: row.contact.phone_number ? (String(row.contact.phone_number).startsWith('+') ? String(row.contact.phone_number) : `+${row.contact.phone_number}`) : '',
+      channel: displayChannel(row.channel), started: formatBusinessDateTime(row.started_at), first_response: row.answered ? humanDuration(row.first_response_ms) : 'Unanswered',
+      average_response: humanDuration(row.average_response_ms), resolution: humanDuration(row.resolution_ms), status: displayStatus(row.status) })),
     summary: (data) => [['Conversations', data.summary.conversations], ['Answered', data.summary.answered], ['Unanswered', data.summary.unanswered],
       ['Average first response', humanDuration(data.summary.average_first_response_ms)], ['Average response', humanDuration(data.summary.average_response_ms)],
       ['Average resolution', humanDuration(data.summary.average_resolution_ms)]]
@@ -587,7 +596,21 @@ export const exportReport = async (req, res) => {
     const data = await captureReport(definition.handler, req);
     const rows = definition.rows(data);
     if (rows.length > 10000) return res.status(413).json({ success: false, error: 'This export is too large. Choose a shorter date range or more filters.' });
-    const filterRows = Object.entries(req.query).filter(([key, value]) => key !== 'format' && value).map(([key, value]) => [key.replaceAll('_', ' '), String(value)]);
+    const filterNames = {};
+    if (req.query.agent_id && mongoose.Types.ObjectId.isValid(req.query.agent_id)) {
+      const agent = await User.findOne({ _id: req.query.agent_id, created_by: req.user.owner_id, deleted_at: null }).select('name').lean();
+      if (agent) filterNames.agent_id = agent.name;
+    }
+    if (req.query.team_id && mongoose.Types.ObjectId.isValid(req.query.team_id)) {
+      const team = await Team.findOne({ _id: req.query.team_id, user_id: req.user.owner_id, deleted_at: null }).select('name').lean();
+      if (team) filterNames.team_id = team.name;
+    }
+    if (req.query.workspace_id && mongoose.Types.ObjectId.isValid(req.query.workspace_id)) {
+      const workspace = await Workspace.findOne({ _id: req.query.workspace_id, user_id: req.user.owner_id, deleted_at: null }).select('name').lean();
+      if (workspace) filterNames.workspace_id = workspace.name;
+    }
+    const filterLabels = { start_date: 'Start date', end_date: 'End date', channel: 'Channel', agent_id: 'Agent', team_id: 'Team', workspace_id: 'Workspace' };
+    const filterRows = Object.entries(req.query).filter(([key, value]) => key !== 'format' && value).map(([key, value]) => [filterLabels[key] || displayLabel(key), filterNames[key] || (key === 'channel' ? displayChannel(value) : String(value))]);
     const date = new Date().toISOString().slice(0, 10);
     const filename = `wazely-${req.params.report}-${date}.${format}`;
     const buffer = format === 'csv'
