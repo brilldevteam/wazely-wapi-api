@@ -407,6 +407,20 @@ export const getAgentPerformanceReport = async (req, res) => {
 export const getSupervisorLiveView = async (req, res) => {
   try {
     const ownerObjectId = new mongoose.Types.ObjectId(req.user.owner_id);
+    const roleName = req.user.role_id?.name || req.user.role;
+    const isAgent = roleName === 'agent';
+    let hideCustomerPhone = false;
+    if (isAgent) {
+      const requestingAgent = mongoose.Types.ObjectId.isValid(req.user.id || req.user._id)
+        ? await User.findOne({
+          _id: req.user.id || req.user._id,
+          created_by: ownerObjectId,
+          deleted_at: null
+        }).select('is_phoneno_hide').lean()
+        : null;
+      // Fail closed if an authenticated agent can no longer be resolved.
+      hideCustomerPhone = requestingAgent?.is_phoneno_hide ?? true;
+    }
     const { channel, agent_id, team_id, workspace_id, status, assignment, unanswered, search } = req.query;
     if (channel && !CHANNELS.includes(channel)) return res.status(400).json({ success: false, error: 'Invalid channel filter' });
     if (agent_id && !mongoose.Types.ObjectId.isValid(agent_id)) return res.status(400).json({ success: false, error: 'Invalid agent filter' });
@@ -436,7 +450,9 @@ export const getSupervisorLiveView = async (req, res) => {
       const trimmedSearch = String(search).trim();
       if (trimmedSearch.length > 100) return res.status(400).json({ success: false, error: 'Search must be 100 characters or less' });
       const escapedSearch = trimmedSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      contactQuery.$or = [{ name: { $regex: escapedSearch, $options: 'i' } }, { phone_number: { $regex: escapedSearch, $options: 'i' } }];
+      contactQuery.$or = hideCustomerPhone
+        ? [{ name: { $regex: escapedSearch, $options: 'i' } }]
+        : [{ name: { $regex: escapedSearch, $options: 'i' } }, { phone_number: { $regex: escapedSearch, $options: 'i' } }];
     }
 
     const [contacts, agents, teams] = await Promise.all([
@@ -444,7 +460,7 @@ export const getSupervisorLiveView = async (req, res) => {
       User.find({ created_by: ownerObjectId, deleted_at: null }).select('_id name email team_id status').lean(),
       Team.find({ user_id: ownerObjectId, deleted_at: null }).select('_id name').lean()
     ]);
-    if (!contacts.length) return res.json({ success: true, data: emptySupervisorView(page, limit) });
+    if (!contacts.length) return res.json({ success: true, data: emptySupervisorView(page, limit, hideCustomerPhone) });
     const contactIds = contacts.map((contact) => contact._id);
     const agentIds = agents.map((agent) => agent._id);
     const [messageRows, assignments] = await Promise.all([
@@ -480,7 +496,11 @@ export const getSupervisorLiveView = async (req, res) => {
       const team = agent?.team_id ? teamById.get(String(agent.team_id)) : null;
       const fromAd = message.from_ad === 1;
       return {
-        contact: { id: String(contact._id), name: contact.name, phone_number: contact.phone_number || null },
+        contact: {
+          id: String(contact._id),
+          name: hideCustomerPhone ? 'Customer' : contact.name,
+          phone_number: hideCustomerPhone ? null : (contact.phone_number || null)
+        },
         channel: displayChannel(fromAd ? 'ads' : normalizeChannel(contact.source)),
         status: contact.chat_status === 'resolved' ? 'resolved' : 'open',
         assignment: agent ? { status: 'assigned', agent: { id: String(agent._id), name: agent.name, email: agent.email }, team: team ? { id: String(team._id), name: team.name } : null } : { status: 'unassigned', agent: null, team: null },
@@ -509,6 +529,7 @@ export const getSupervisorLiveView = async (req, res) => {
         summary,
         conversations: rows.slice(start, start + limit),
         pagination: { total: rows.length, page, limit, has_more: start + limit < rows.length },
+        customer_phone_hidden: hideCustomerPhone,
         updated_at: new Date()
       }
     });
@@ -622,10 +643,11 @@ export const exportReport = async (req, res) => {
   }
 };
 
-const emptySupervisorView = (page, limit) => ({
+const emptySupervisorView = (page, limit, hideCustomerPhone = false) => ({
   summary: { conversations: 0, open: 0, unassigned: 0, unanswered: 0 },
   conversations: [],
   pagination: { total: 0, page, limit, has_more: false },
+  customer_phone_hidden: hideCustomerPhone,
   updated_at: new Date()
 });
 

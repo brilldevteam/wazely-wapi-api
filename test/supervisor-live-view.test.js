@@ -12,7 +12,7 @@ test('supervisor live view is tenant-safe, identifies attention states, and supp
   try {
     const owner = await User.create({ name: 'Supervisor owner', email: 'supervisor-owner@test.local' });
     const otherOwner = await User.create({ name: 'Other supervisor owner', email: 'other-supervisor-owner@test.local' });
-    const agent = await User.create({ name: 'Visible agent', email: 'visible-supervisor-agent@test.local', created_by: owner._id });
+    const agent = await User.create({ name: 'Visible agent', email: 'visible-supervisor-agent@test.local', created_by: owner._id, is_phoneno_hide: false });
     const contact = await Contact.create({ name: 'Needs reply', phone_number: '4001', source: 'whatsapp', user_id: owner._id, created_by: owner._id });
     const otherContact = await Contact.create({ name: 'Private customer', phone_number: '9001', source: 'whatsapp', user_id: otherOwner._id, created_by: otherOwner._id });
     await ChatAssignment.create({ sender_number: '4001', receiver_number: 'business', agent_id: agent._id, assigned_by: owner._id, whatsapp_phone_number_id: 'phone' });
@@ -34,6 +34,36 @@ test('supervisor live view is tenant-safe, identifies attention states, and supp
     await getSupervisorLiveView({ user: { owner_id: owner._id, id: agent._id, role: 'agent' }, query: {} }, agentView);
     assert.equal(agentView.statusCode, 200);
     assert.equal(agentView.body.data.summary.conversations, 1);
+    assert.equal(agentView.body.data.conversations[0].contact.name, 'Needs reply');
+    assert.equal(agentView.body.data.conversations[0].contact.phone_number, '4001');
+
+    await User.updateOne({ _id: agent._id }, { $set: { is_phoneno_hide: true } });
+    const maskedView = response();
+    await getSupervisorLiveView({ user: { owner_id: owner._id, id: agent._id, role: 'agent', is_phoneno_hide: false }, query: {} }, maskedView);
+    assert.equal(maskedView.statusCode, 200);
+    assert.equal(maskedView.body.data.summary.conversations, 1);
+    assert.equal(maskedView.body.data.conversations[0].contact.name, 'Customer');
+    assert.equal(maskedView.body.data.conversations[0].contact.phone_number, null);
+    assert.equal(maskedView.body.data.customer_phone_hidden, true);
+    assert.equal(JSON.stringify(maskedView.body).includes('4001'), false);
+
+    const phoneSearch = response();
+    await getSupervisorLiveView({ user: { owner_id: owner._id, id: agent._id, role: 'agent' }, query: { search: '4001' } }, phoneSearch);
+    assert.equal(phoneSearch.statusCode, 200);
+    assert.equal(phoneSearch.body.data.summary.conversations, 0);
+
+    const nameSearch = response();
+    await getSupervisorLiveView({ user: { owner_id: owner._id, id: agent._id, role: 'agent' }, query: { search: 'Needs reply' } }, nameSearch);
+    assert.equal(nameSearch.statusCode, 200);
+    assert.equal(nameSearch.body.data.summary.conversations, 1);
+    assert.equal(nameSearch.body.data.conversations[0].contact.name, 'Customer');
+
+    const ownerSearch = response();
+    await getSupervisorLiveView({ user: { owner_id: owner._id, id: owner._id, role: 'user' }, query: { search: '4001' } }, ownerSearch);
+    assert.equal(ownerSearch.statusCode, 200);
+    assert.equal(ownerSearch.body.data.summary.conversations, 1);
+    assert.equal(ownerSearch.body.data.conversations[0].contact.phone_number, '4001');
+    assert.equal(ownerSearch.body.data.customer_phone_hidden, false);
   } finally {
     await mongoose.connection.dropDatabase();
     await mongoose.disconnect();

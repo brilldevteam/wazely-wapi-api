@@ -1,5 +1,10 @@
 # Changelog
 
+## Supervisor Live View privacy fix - 2026-12-01
+
+- Hide customer names and phone numbers in Supervisor Live View when a permitted agent has Hide Phone Number enabled, matching the shared inbox privacy setting.
+- Stop permitted agents with hidden phone numbers from finding conversations by customer number while preserving name search and full owner access.
+
 ## Supervisor Live View team permission - 2026-12-01
 
 - Add a dedicated View Supervisor Live permission that workspace owners can assign through Team Configuration.
