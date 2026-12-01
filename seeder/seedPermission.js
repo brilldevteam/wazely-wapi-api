@@ -132,6 +132,15 @@ export const modules = {
             USER: ['manage'],
         }
     },
+    supervisorLive: {
+        actions: {
+            view: 'view.supervisor_live'
+        },
+        roles: {
+            ADMIN: ['view'],
+            USER: ['view'],
+        }
+    },
     tags: {
         actions: {
             view: 'view.tags',
@@ -737,15 +746,18 @@ const seedPermission = async () => {
 
         Object.values(modules).forEach(module => {
             Object.entries(module.actions).forEach(([actionKey, slug]) => {
-                const name = slug
+                const defaultName = slug
                     .split('.')
                     .map(word => word.charAt(0).toUpperCase() + word.slice(1))
                     .join(' ');
+                const name = slug === 'view.supervisor_live' ? 'View Supervisor Live' : defaultName;
 
                 permissionList.push({
                     name,
                     slug,
-                    description: `Permission to ${actionKey} ${slug.split('.')[1] || ''}`
+                    description: slug === 'view.supervisor_live'
+                        ? 'View the real-time supervisor conversation dashboard'
+                        : `Permission to ${actionKey} ${slug.split('.')[1] || ''}`
                 });
             });
         });

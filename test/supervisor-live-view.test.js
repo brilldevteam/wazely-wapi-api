@@ -6,7 +6,7 @@ import { getSupervisorLiveView } from '../controllers/conversation-report.contro
 
 const response = () => ({ statusCode: 200, body: null, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } });
 
-test('supervisor live view is tenant-safe, identifies attention states, and denies agents', async () => {
+test('supervisor live view is tenant-safe, identifies attention states, and supports an authorized agent', async () => {
   const databaseName = `wapi_supervisor_live_${process.pid}_${Date.now()}`;
   await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { autoIndex: false, autoCreate: false });
   try {
@@ -30,9 +30,10 @@ test('supervisor live view is tenant-safe, identifies attention states, and deni
     assert.equal(res.body.data.conversations[0].channel, 'WhatsApp');
     assert.equal(res.body.data.conversations[0].unread_count, 1);
 
-    const denied = response();
-    await getSupervisorLiveView({ user: { owner_id: owner._id, id: agent._id, role: 'agent' }, query: {} }, denied);
-    assert.equal(denied.statusCode, 403);
+    const agentView = response();
+    await getSupervisorLiveView({ user: { owner_id: owner._id, id: agent._id, role: 'agent' }, query: {} }, agentView);
+    assert.equal(agentView.statusCode, 200);
+    assert.equal(agentView.body.data.summary.conversations, 1);
   } finally {
     await mongoose.connection.dropDatabase();
     await mongoose.disconnect();

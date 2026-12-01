@@ -1,5 +1,10 @@
 # Changelog
 
+## Supervisor Live View team permission - 2026-12-01
+
+- Add a dedicated View Supervisor Live permission that workspace owners can assign through Team Configuration.
+- Allow supervisor agents with the new permission to monitor live workspace conversations while keeping all other reports and exports restricted.
+
 ## UAT fixes 5b - 2026-11-30
 
 - Fix exported phone numbers so CSV and Excel preserve them as plain text without visible apostrophes while retaining formula-injection protection for other fields.

@@ -12,11 +12,10 @@ export const requireNonAgent = (req, res, next) => {
   return next();
 };
 router.use(authenticate, requireSubscription, requirePlanFeature('analytics'));
-router.use(requireNonAgent);
-router.get('/conversations', checkPermission('manage.conversations'), getConversationReport);
-router.get('/response-times', checkPermission('manage.conversations'), getResponseTimeReport);
-router.get('/agent-performance', checkPermission('manage.conversations'), getAgentPerformanceReport);
-router.get('/supervisor-live', checkPermission('manage.conversations'), getSupervisorLiveView);
-router.get('/:report/export', checkPermission('manage.conversations'), exportReport);
+router.get('/conversations', requireNonAgent, checkPermission('manage.conversations'), getConversationReport);
+router.get('/response-times', requireNonAgent, checkPermission('manage.conversations'), getResponseTimeReport);
+router.get('/agent-performance', requireNonAgent, checkPermission('manage.conversations'), getAgentPerformanceReport);
+router.get('/supervisor-live', checkPermission('view.supervisor_live'), getSupervisorLiveView);
+router.get('/:report/export', requireNonAgent, checkPermission('manage.conversations'), exportReport);
 
 export default router;

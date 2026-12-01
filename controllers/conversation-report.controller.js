@@ -406,9 +406,6 @@ export const getAgentPerformanceReport = async (req, res) => {
 
 export const getSupervisorLiveView = async (req, res) => {
   try {
-    if (req.user.role === 'agent' || req.user.role_id?.name === 'agent') {
-      return res.status(403).json({ success: false, error: 'Supervisor access is required' });
-    }
     const ownerObjectId = new mongoose.Types.ObjectId(req.user.owner_id);
     const { channel, agent_id, team_id, workspace_id, status, assignment, unanswered, search } = req.query;
     if (channel && !CHANNELS.includes(channel)) return res.status(400).json({ success: false, error: 'Invalid channel filter' });
