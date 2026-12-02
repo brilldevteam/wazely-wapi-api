@@ -8,6 +8,7 @@ import { getContactExportQueue } from '../queues/contact-export-queue.js';
 import { getContactImportQueue } from '../queues/contact-import-queue.js';
 import path from 'path';
 import fs from 'fs';
+import { getCustomerPrivacy, sanitizeContactRecord, sanitizeContactRecords } from '../utils/customer-privacy.js';
 
 const validateTags = async (tagIds, userId) => {
   if (!tagIds || tagIds.length === 0) {
@@ -360,6 +361,7 @@ export const createContact = async (req, res) => {
 
 export const getContacts = async (req, res) => {
   try {
+    const privacy = await getCustomerPrivacy(req);
     const {
       page = 1,
       limit,
@@ -446,13 +448,13 @@ export const getContacts = async (req, res) => {
 
       const searchOr = [
         { name: searchRegex },
-        { phone_number: searchRegex },
         { email: searchRegex },
         { source: searchRegex },
         { tags: { $in: tagIds } },
         { 'metadata.address': searchRegex },
         { 'custom_fields.address': searchRegex }
       ];
+      if (!privacy.hideCustomerIdentity) searchOr.splice(1, 0, { phone_number: searchRegex });
 
       query.$and = [
         tenantFilter,
@@ -522,7 +524,7 @@ export const getContacts = async (req, res) => {
     return res.status(200).json({
       success: true,
       data: {
-        contacts,
+        contacts: sanitizeContactRecords(contacts, privacy.hideCustomerIdentity),
         pagination: {
           currentPage: parsedPage,
           totalPages: parsedLimit === 0 ? 1 : Math.ceil(total / parsedLimit),
@@ -543,6 +545,7 @@ export const getContacts = async (req, res) => {
 
 export const getContactById = async (req, res) => {
   try {
+    const privacy = await getCustomerPrivacy(req);
     const { id } = req.params;
 
     if (!mongoose.Types.ObjectId.isValid(id)) {
@@ -573,7 +576,7 @@ export const getContactById = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      data: contact
+      data: sanitizeContactRecord(contact, privacy.hideCustomerIdentity)
     });
 
   } catch (error) {
@@ -916,6 +919,13 @@ export const getContactStats = async (req, res) => {
 
 export const exportContacts = async (req, res) => {
   try {
+    const privacy = await getCustomerPrivacy(req);
+    if (privacy.hideCustomerIdentity) {
+      return res.status(403).json({
+        success: false,
+        message: 'Contact export is unavailable while customer identity is hidden'
+      });
+    }
     const userId = req.user.owner_id;
     const { format = 'csv' } = req.body;
 
@@ -966,6 +976,10 @@ export const exportContacts = async (req, res) => {
 
 export const getExportStatus = async (req, res) => {
   try {
+    const privacy = await getCustomerPrivacy(req);
+    if (privacy.hideCustomerIdentity) {
+      return res.status(403).json({ success: false, message: 'Contact export is unavailable while customer identity is hidden' });
+    }
     const { jobId } = req.params;
     const userId = req.user.id;
 
@@ -1007,6 +1021,10 @@ export const getExportStatus = async (req, res) => {
 
 export const downloadExport = async (req, res) => {
   try {
+    const privacy = await getCustomerPrivacy(req);
+    if (privacy.hideCustomerIdentity) {
+      return res.status(403).json({ success: false, message: 'Contact export is unavailable while customer identity is hidden' });
+    }
     const { filename } = req.params;
     const userId = req.user.id;
 

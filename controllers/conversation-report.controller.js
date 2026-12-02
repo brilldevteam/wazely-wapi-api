@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { AgentAssignmentEvent, ChatAssignment, ChatTransfer, Contact, Message, Team, User, Workspace } from '../models/index.js';
 import { createCsv, createWorkbook, humanDuration } from '../utils/report-export.js';
+import { customerAlias, getCustomerPrivacy } from '../utils/customer-privacy.js';
 
 const CHANNELS = ['whatsapp', 'instagram', 'facebook', 'ads', 'telegram', 'twitter'];
 
@@ -407,20 +408,8 @@ export const getAgentPerformanceReport = async (req, res) => {
 export const getSupervisorLiveView = async (req, res) => {
   try {
     const ownerObjectId = new mongoose.Types.ObjectId(req.user.owner_id);
-    const roleName = req.user.role_id?.name || req.user.role;
-    const isAgent = roleName === 'agent';
-    let hideCustomerPhone = false;
-    if (isAgent) {
-      const requestingAgent = mongoose.Types.ObjectId.isValid(req.user.id || req.user._id)
-        ? await User.findOne({
-          _id: req.user.id || req.user._id,
-          created_by: ownerObjectId,
-          deleted_at: null
-        }).select('is_phoneno_hide').lean()
-        : null;
-      // Fail closed if an authenticated agent can no longer be resolved.
-      hideCustomerPhone = requestingAgent?.is_phoneno_hide ?? true;
-    }
+    const privacy = await getCustomerPrivacy(req);
+    const hideCustomerPhone = privacy.hideCustomerIdentity;
     const { channel, agent_id, team_id, workspace_id, status, assignment, unanswered, search } = req.query;
     if (channel && !CHANNELS.includes(channel)) return res.status(400).json({ success: false, error: 'Invalid channel filter' });
     if (agent_id && !mongoose.Types.ObjectId.isValid(agent_id)) return res.status(400).json({ success: false, error: 'Invalid agent filter' });
@@ -498,7 +487,7 @@ export const getSupervisorLiveView = async (req, res) => {
       return {
         contact: {
           id: String(contact._id),
-          name: hideCustomerPhone ? 'Customer' : contact.name,
+          name: hideCustomerPhone ? customerAlias(contact._id) : contact.name,
           phone_number: hideCustomerPhone ? null : (contact.phone_number || null)
         },
         channel: displayChannel(fromAd ? 'ads' : normalizeChannel(contact.source)),

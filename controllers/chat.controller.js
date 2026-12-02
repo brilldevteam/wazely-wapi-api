@@ -4,6 +4,7 @@ import { getChatIdentifier } from '../utils/chat-identifier.js';
 import { autoAssignChat, assignChatToSpecificAgent, emitChatAssigned, processAssignmentQueue, recordAssignmentEvent, removeChatFromQueue, resolveChatKeys } from '../utils/agent-assignment.service.js';
 import { isUserOnline } from '../utils/agent-presence.js';
 import { isInsideShift } from '../utils/agent-shift.js';
+import { getCustomerPrivacy, sanitizeConversationList } from '../utils/customer-privacy.js';
 
 // Hands out waiting chats in the background (an agent's slot may have freed up).
 const handOutWaitingChats = (ownerId) => {
@@ -178,6 +179,7 @@ const sortChatsByLastMessage = (chats) => {
 export const getRecentChats = async (req, res) => {
   try {
     const userId = req.user.owner_id;
+    const privacy = await getCustomerPrivacy(req);
     const page = parseInt(req.query.page) || 1;
     const limit = parseInt(req.query.limit) || 15;
     const skip = (page - 1) * limit;
@@ -282,7 +284,7 @@ export const getRecentChats = async (req, res) => {
 
     return res.json({
       success: true,
-      data: formattedChats,
+      data: sanitizeConversationList(formattedChats, privacy.hideCustomerIdentity),
       pagination: {
         total,
         page,

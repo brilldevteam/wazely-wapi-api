@@ -16,6 +16,13 @@ import {
 import { getWaitingSinceByContact, removeChatFromQueue } from '../utils/agent-assignment.service.js';
 import paymentLinkService from '../services/payment-link.service.js';
 import mongoose from 'mongoose';
+import {
+  getCustomerPrivacy,
+  sanitizeContactProfile,
+  sanitizeConversationList,
+  sanitizeMessageLogs,
+  sanitizeMessages
+} from '../utils/customer-privacy.js';
 
 const processedAuthCodes = new Set();
 
@@ -1446,6 +1453,7 @@ export const sendMessage = async (req, res) => {
 export const getContactProfile = async (req, res) => {
   try {
     const userId = req.user.owner_id;
+    const privacy = await getCustomerPrivacy(req);
     let { contact_id: contactId, whatsapp_phone_number_id: whatsappPhoneNumberId } = req.query;
 
     if (whatsappPhoneNumberId === 'null' || whatsappPhoneNumberId === 'undefined' || !whatsappPhoneNumberId) {
@@ -1698,7 +1706,7 @@ export const getContactProfile = async (req, res) => {
       }
     }
 
-    return res.json({
+    const profilePayload = {
       success: true,
       contact: {
         _id: contact._id.toString(),
@@ -1722,7 +1730,8 @@ export const getContactProfile = async (req, res) => {
       assigned_agent: assignedAgentId,
       assigned_call_agent: contact.assigned_call_agent_id,
       assigned_chatbot: contact.assigned_chatbot
-    });
+    };
+    return res.json(sanitizeContactProfile(profilePayload, contact._id, privacy.hideCustomerIdentity));
   } catch (error) {
     console.error('Error retrieving contact profile:', error);
     return res.status(500).json({
@@ -1853,6 +1862,7 @@ const parseDate = (dateStr) => {
 export const getMessages = async (req, res) => {
   try {
     const userId = req.user.owner_id;
+    const privacy = await getCustomerPrivacy(req);
     console.log("userId", userId);
     let { contact_id: contactId, whatsapp_phone_number_id: whatsappPhoneNumberId, provider, connection_id, search, start_date, end_date } = req.query;
 
@@ -2090,7 +2100,7 @@ export const getMessages = async (req, res) => {
 
       return res.json({
         success: true,
-        messages: Object.values(groupedMessages),
+        messages: sanitizeMessages(Object.values(groupedMessages), contact._id, privacy.hideCustomerIdentity),
         pagination: {
           total,
           page,
@@ -2265,7 +2275,7 @@ export const getMessages = async (req, res) => {
 
     return res.json({
       success: true,
-      messages: Object.values(groupedMessages),
+      messages: sanitizeMessages(Object.values(groupedMessages), contact._id, privacy.hideCustomerIdentity),
       conversation_access: {
         can_reply: req.user.role !== 'agent' || isAssignedToCurrentAgent,
         is_assigned_to_me: isAssignedToCurrentAgent
@@ -2529,6 +2539,7 @@ const enrichConversationList = async (options) => {
 export const getRecentChats = async (req, res) => {
   try {
     const userId = req.user.owner_id;
+    const privacy = await getCustomerPrivacy(req);
     let {
       provider,
       platform,
@@ -2713,10 +2724,16 @@ export const getRecentChats = async (req, res) => {
       if (search && String(search).trim()) {
         pipeline.push({
           $match: {
-            $or: [
-              { "contact.name": { $regex: String(search).trim(), $options: 'i' } },
-              { "lastMessage.content": { $regex: String(search).trim(), $options: 'i' } }
-            ]
+            $or: privacy.hideCustomerIdentity
+              ? [
+                { "contact.name": { $regex: String(search).trim(), $options: 'i' } },
+                { "lastMessage.content": { $regex: String(search).trim(), $options: 'i' } }
+              ]
+              : [
+                { "contact.name": { $regex: String(search).trim(), $options: 'i' } },
+                { "contact.phone_number": { $regex: String(search).trim(), $options: 'i' } },
+                { "lastMessage.content": { $regex: String(search).trim(), $options: 'i' } }
+              ]
           }
         });
       }
@@ -2997,9 +3014,10 @@ export const getRecentChats = async (req, res) => {
         });
       }
 
+      const enrichedChats = await enrichConversationList({ ownerId: userId, currentUserId: req.user.id, chats: filteredChats });
       return res.json({
         success: true,
-        data: await enrichConversationList({ ownerId: userId, currentUserId: req.user.id, chats: filteredChats }),
+        data: sanitizeConversationList(enrichedChats, privacy.hideCustomerIdentity),
         pagination
       });
     }
@@ -3281,9 +3299,9 @@ export const getRecentChats = async (req, res) => {
 
     if (searchTerm) {
       filteredChats = filteredChats.filter(chat => {
-        const num = (chat.contact?.number || '').toLowerCase();
         const name = (chat.contact?.name || '').toLowerCase();
-        return num.includes(searchTerm) || name.includes(searchTerm);
+        const num = privacy.hideCustomerIdentity ? '' : (chat.contact?.number || '').toLowerCase();
+        return name.includes(searchTerm) || num.includes(searchTerm);
       });
     }
 
@@ -3432,15 +3450,16 @@ export const getRecentChats = async (req, res) => {
       });
     }
 
+    const enrichedChats = await enrichConversationList({
+      ownerId: userId,
+      currentUserId: req.user.id,
+      chats: filteredChats,
+      whatsappPhoneNumberId: resolvedWhatsappPhoneNumberId,
+      businessNumber: myPhoneNumber
+    });
     return res.json({
       success: true,
-      data: await enrichConversationList({
-        ownerId: userId,
-        currentUserId: req.user.id,
-        chats: filteredChats,
-        whatsappPhoneNumberId: resolvedWhatsappPhoneNumberId,
-        businessNumber: myPhoneNumber
-      }),
+      data: sanitizeConversationList(enrichedChats, privacy.hideCustomerIdentity),
       pagination
     });
   } catch (error) {
@@ -4793,6 +4812,7 @@ export const getWabaList = async (req, res) => {
 export const getMessageLogs = async (req, res) => {
   try {
     const userId = req.user.owner_id;
+    const privacy = await getCustomerPrivacy(req);
     const { page, limit, skip } = parsePaginationParams(req.query);
     const { status, timeFilter, search, platform } = req.query;
 
@@ -4909,13 +4929,15 @@ export const getMessageLogs = async (req, res) => {
 
     if (search) {
       andConditions.push({
-        $or: [
-          { sender_number: { $regex: search, $options: 'i' } },
-          { recipient_number: { $regex: search, $options: 'i' } },
-          { sender_id: { $regex: search, $options: 'i' } },
-          { recipient_id: { $regex: search, $options: 'i' } },
-          { content: { $regex: search, $options: 'i' } }
-        ]
+        $or: privacy.hideCustomerIdentity
+          ? [{ content: { $regex: search, $options: 'i' } }]
+          : [
+            { sender_number: { $regex: search, $options: 'i' } },
+            { recipient_number: { $regex: search, $options: 'i' } },
+            { sender_id: { $regex: search, $options: 'i' } },
+            { recipient_id: { $regex: search, $options: 'i' } },
+            { content: { $regex: search, $options: 'i' } }
+          ]
       });
     }
 
@@ -4932,24 +4954,26 @@ export const getMessageLogs = async (req, res) => {
 
     const total = await Message.countDocuments(query);
 
+    const logs = messages.map(msg => ({
+      id: msg._id,
+      contact_id: msg.contact_id?._id || null,
+      phone_number: msg.direction === 'outbound'
+        ? (msg.recipient_number || msg.recipient_id)
+        : (msg.sender_number || msg.sender_id),
+      platform: msg.platform || 'whatsapp',
+      contact: msg.contact_id ? msg.contact_id.name : null,
+      direction: msg.direction,
+      provider: msg.provider,
+      type: msg.message_type,
+      content: msg.content || (msg.file_url ? 'Media File' : ''),
+      status: msg.direction === 'inbound' ? 'delivered' : (msg.wa_status || msg.delivery_status),
+      error: msg.wa_status === 'failed' ? (msg.metadata?.error || 'Unknown error') : null,
+      sent_at: msg.created_at
+    }));
     return res.status(200).json({
       success: true,
       data: {
-        logs: messages.map(msg => ({
-          id: msg._id,
-          phone_number: msg.direction === 'outbound'
-            ? (msg.recipient_number || msg.recipient_id)
-            : (msg.sender_number || msg.sender_id),
-          platform: msg.platform || 'whatsapp',
-          contact: msg.contact_id ? msg.contact_id.name : null,
-          direction: msg.direction,
-          provider: msg.provider,
-          type: msg.message_type,
-          content: msg.content || (msg.file_url ? 'Media File' : ''),
-          status: msg.direction === 'inbound' ? 'delivered' : (msg.wa_status || msg.delivery_status),
-          error: msg.wa_status === 'failed' ? (msg.metadata?.error || 'Unknown error') : null,
-          sent_at: msg.created_at
-        })),
+        logs: sanitizeMessageLogs(logs, privacy.hideCustomerIdentity),
         pagination: {
           currentPage: page,
           totalPages: Math.ceil(total / limit),

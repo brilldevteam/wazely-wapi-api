@@ -1,5 +1,12 @@
 # Changelog
 
+## Shared inbox customer privacy - 2026-12-02
+
+- Hide customer names, phone numbers and customer-side message identifiers in shared inbox chats, message history, contact profiles, message logs and Contact Directory responses for agents using Hide Phone Number.
+- Replace hidden customer identities with stable non-identifying aliases so agents can distinguish conversations without learning customer details.
+- Stop protected agents from searching by customer phone number and block contact exports that could reveal hidden identity data.
+- Apply the current Hide Phone Number setting on every protected request so privacy changes do not require a new login.
+
 ## Supervisor Live View privacy fix - 2026-12-01
 
 - Hide customer names and phone numbers in Supervisor Live View when a permitted agent has Hide Phone Number enabled, matching the shared inbox privacy setting.

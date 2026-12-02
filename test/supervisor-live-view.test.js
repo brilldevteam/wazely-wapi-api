@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { ChatAssignment, Contact, Message, User } from '../models/index.js';
 import { getSupervisorLiveView } from '../controllers/conversation-report.controller.js';
+import { customerAlias } from '../utils/customer-privacy.js';
 
 const response = () => ({ statusCode: 200, body: null, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } });
 
@@ -42,7 +43,7 @@ test('supervisor live view is tenant-safe, identifies attention states, and supp
     await getSupervisorLiveView({ user: { owner_id: owner._id, id: agent._id, role: 'agent', is_phoneno_hide: false }, query: {} }, maskedView);
     assert.equal(maskedView.statusCode, 200);
     assert.equal(maskedView.body.data.summary.conversations, 1);
-    assert.equal(maskedView.body.data.conversations[0].contact.name, 'Customer');
+    assert.equal(maskedView.body.data.conversations[0].contact.name, customerAlias(contact._id));
     assert.equal(maskedView.body.data.conversations[0].contact.phone_number, null);
     assert.equal(maskedView.body.data.customer_phone_hidden, true);
     assert.equal(JSON.stringify(maskedView.body).includes('4001'), false);
@@ -56,7 +57,7 @@ test('supervisor live view is tenant-safe, identifies attention states, and supp
     await getSupervisorLiveView({ user: { owner_id: owner._id, id: agent._id, role: 'agent' }, query: { search: 'Needs reply' } }, nameSearch);
     assert.equal(nameSearch.statusCode, 200);
     assert.equal(nameSearch.body.data.summary.conversations, 1);
-    assert.equal(nameSearch.body.data.conversations[0].contact.name, 'Customer');
+    assert.equal(nameSearch.body.data.conversations[0].contact.name, customerAlias(contact._id));
 
     const ownerSearch = response();
     await getSupervisorLiveView({ user: { owner_id: owner._id, id: owner._id, role: 'user' }, query: { search: '4001' } }, ownerSearch);
