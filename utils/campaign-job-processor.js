@@ -67,7 +67,7 @@ const emitToUser = (event, payload, userId) => {
   if (!unifiedWhatsAppService.io) return;
   const targetId = userId?.toString();
   if (targetId) {
-    unifiedWhatsAppService.io.to(`user_${targetId}`).to(targetId).emit(event, payload);
+    unifiedWhatsAppService.io.emit(event, { ...payload, user_id: payload?.user_id || targetId });
   } else {
     unifiedWhatsAppService.io.emit(event, payload);
   }

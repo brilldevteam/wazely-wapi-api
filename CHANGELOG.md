@@ -1,5 +1,11 @@
 # Changelog
 
+## Live customer privacy - 2026-12-02
+
+- Deliver live conversation events separately to each connected user so agents using Hide Phone Number receive safe customer aliases while owners and unmasked agents retain full details.
+- Apply Hide Phone Number changes to active agent sessions immediately and notify the open CRM tab to clear and reload cached customer data without requiring logout.
+- Route campaign conversation updates through the same protected delivery layer so live customer identity rules apply consistently.
+
 ## Shared inbox customer privacy fixes - 2026-12-02
 
 - Fix message history masking so grouped messages, nested metadata and shared contact cards cannot reveal protected customer names or numbers while business identifiers remain available.

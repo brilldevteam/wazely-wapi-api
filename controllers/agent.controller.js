@@ -1,6 +1,7 @@
 import { User, Team, Role, AgentShift } from '../models/index.js';
 import { isInsideShift } from '../utils/agent-shift.js';
 import mongoose from 'mongoose';
+import { updateSocketPrivacy } from '../utils/socket-security.js';
 import { isUserOnline } from '../utils/agent-presence.js';
 
 // Never send login secrets to the browser.
@@ -437,6 +438,7 @@ export const updateAgent = async (req, res) => {
             });
         }
 
+        const previousPhonePrivacy = existingAgent.is_phoneno_hide === true;
         existingAgent.name = name.trim();
         existingAgent.email = normalizedEmail;
         existingAgent.note = note ? note.trim() : null;
@@ -457,6 +459,9 @@ export const updateAgent = async (req, res) => {
         }
 
         await existingAgent.save();
+        if (typeof is_phoneno_hide === 'boolean' && previousPhonePrivacy !== is_phoneno_hide) {
+            updateSocketPrivacy(req.app?.get?.('io'), existingAgent._id, is_phoneno_hide);
+        }
 
         return res.status(200).json({
             success: true,
@@ -587,6 +592,9 @@ export const updatePhonenoStatus = async (req, res) => {
 
         agent.is_phoneno_hide = is_phoneno_hide;
         await agent.save();
+
+        // Apply the new policy to every currently connected session immediately.
+        updateSocketPrivacy(req.app?.get?.('io'), agent._id, is_phoneno_hide);
 
         return res.status(200).json({
             success: true,

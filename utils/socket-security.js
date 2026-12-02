@@ -1,6 +1,7 @@
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import { User, Session } from '../models/index.js';
+import { sanitizeSocketPayload } from './customer-privacy.js';
 
 /**
  * Socket.IO privacy.
@@ -45,10 +46,40 @@ const authenticateSocket = async (socket) => {
   }).lean();
   if (!session) return null;
 
-  const role = user.role_id?.name || null;
+  const role = user.role_id?.name || user.role || null;
   const userId = String(user._id);
   const ownerId = role === 'agent' && user.created_by ? String(user.created_by) : userId;
-  return { userId, ownerId, role };
+  return { userId, ownerId, role, hideCustomerIdentity: role === 'agent' && user.is_phoneno_hide === true };
+};
+
+const socketTargetsOwner = (socket, ownerId) =>
+  roomsFor(ownerId).some((room) => socket.rooms?.has(String(room)));
+
+export const emitPrivacyAware = (io, event, payload, ...rest) => {
+  const ownerId = getEventOwnerId(payload);
+  if (!ownerId) {
+    console.warn(`[socket-security] Dropped '${event}' event with no user_id (would have gone to every client).`);
+    return true;
+  }
+
+  for (const socket of io.sockets?.sockets?.values?.() || []) {
+    if (!socket.data?.auth || !socketTargetsOwner(socket, ownerId)) continue;
+    socket.emit(event, sanitizeSocketPayload(payload, socket.data.auth.hideCustomerIdentity), ...rest);
+  }
+  return true;
+};
+
+export const updateSocketPrivacy = (io, agentId, hideCustomerIdentity) => {
+  const targetId = idOf(agentId);
+  if (!io || !targetId) return 0;
+  let updated = 0;
+  for (const socket of io.sockets?.sockets?.values?.() || []) {
+    if (socket.data?.auth?.userId !== targetId) continue;
+    socket.data.auth.hideCustomerIdentity = Boolean(hideCustomerIdentity);
+    socket.emit('customer-privacy:changed', { is_phoneno_hide: Boolean(hideCustomerIdentity) });
+    updated += 1;
+  }
+  return updated;
 };
 
 export const setupSocketSecurity = (io) => {
@@ -58,12 +89,7 @@ export const setupSocketSecurity = (io) => {
     // Socket.IO's own reserved events (none are emitted by the app today).
     if (event === 'connect' || event === 'disconnect') return broadcastToAll(event, payload, ...rest);
 
-    const ownerId = getEventOwnerId(payload);
-    if (!ownerId) {
-      console.warn(`[socket-security] Dropped '${event}' event with no user_id (would have gone to every client).`);
-      return true;
-    }
-    return io.to(roomsFor(ownerId)).emit(event, payload, ...rest);
+    return emitPrivacyAware(io, event, payload, ...rest);
   };
 
   // 2. Only logged-in clients join rooms.

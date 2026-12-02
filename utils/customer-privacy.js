@@ -89,7 +89,8 @@ const sanitizeMessageNode = (node, contactId, alias, inheritedDirection = null) 
   const nestedDirection = Array.isArray(node.messages)
     ? node.messages.find((message) => message?.direction)?.direction
     : null;
-  const direction = node.direction || nestedDirection || inheritedDirection;
+  const ownDirection = node.direction || (node.from_me === true ? 'outbound' : node.from_me === false ? 'inbound' : null);
+  const direction = ownDirection || nestedDirection || inheritedDirection;
   if (direction === 'inbound') {
     if ('sender' in node) node.sender = maskedParty(node.sender, contactId, alias);
     for (const key of ['sender_number', 'senderNumber', 'sender_id', 'senderId', 'from', 'wa_id', 'remoteJid']) {
@@ -189,3 +190,32 @@ export const sanitizeContactRecord = (contact, hideCustomerIdentity) => {
 
 export const sanitizeContactRecords = (records, hideCustomerIdentity) =>
   hideCustomerIdentity ? (records || []).map((record) => sanitizeContactRecord(record, true)) : records;
+
+const sanitizeSocketIdentityFields = (node, contactId, alias) => {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    node.forEach((item) => sanitizeSocketIdentityFields(item, contactId, alias));
+    return;
+  }
+  for (const key of ['contact_name', 'contactName', 'customer_name', 'customerName']) {
+    if (key in node) node[key] = alias;
+  }
+  for (const key of ['contact_number', 'contactNumber', 'customer_number', 'customerNumber', 'customer_phone', 'customerPhone']) {
+    if (key in node) node[key] = null;
+  }
+  if (node.contact && typeof node.contact === 'object') node.contact = sanitizeContactRecord(node.contact, true);
+  Object.values(node).forEach((value) => sanitizeSocketIdentityFields(value, contactId, alias));
+};
+
+/** Recipient-specific sanitizing for events sent to protected agent sockets. */
+export const sanitizeSocketPayload = (payload, hideCustomerIdentity) => {
+  if (!hideCustomerIdentity || !payload || typeof payload !== 'object') return payload;
+  const sanitized = clone(payload);
+  const contactId = idString(
+    sanitized.contact_id || sanitized.contactId || sanitized.contact?._id || sanitized.contact?.id || sanitized.message?.contact_id
+  );
+  const alias = customerAlias(contactId);
+  sanitizeMessageNode(sanitized, contactId, alias);
+  sanitizeSocketIdentityFields(sanitized, contactId, alias);
+  return sanitized;
+};
