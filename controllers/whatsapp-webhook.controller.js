@@ -1166,6 +1166,8 @@ export const handleIncomingMessage = async (req, res, io = null) => {
 
       const formattedMessage = {
         id: populatedMessage._id.toString(),
+        contact_id: contactDoc._id.toString(),
+        contactId: contactDoc._id.toString(),
         content: populatedMessage.content,
         interactiveData: populatedMessage.interactive_data,
         messageType: populatedMessage.message_type,

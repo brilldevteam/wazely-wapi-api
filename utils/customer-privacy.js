@@ -38,6 +38,20 @@ export const getCustomerPrivacy = async (req) => {
 
 const clone = (value) => value === undefined ? value : JSON.parse(JSON.stringify(value));
 
+const DIRECT_IDENTIFIER_KEY_RE = /(e-?mail|phone|mobile|telephone|address|street|city|postal|zip|wa_?id|whatsapp|customer.?name|full.?name)/i;
+
+const scrubDirectIdentifiers = (value) => {
+  if (!value || typeof value !== 'object') return;
+  if (Array.isArray(value)) {
+    value.forEach(scrubDirectIdentifiers);
+    return;
+  }
+  for (const [key, nested] of Object.entries(value)) {
+    if (DIRECT_IDENTIFIER_KEY_RE.test(key)) value[key] = null;
+    else scrubDirectIdentifiers(nested);
+  }
+};
+
 const maskedParty = (value, contactId, alias) => ({
   ...(value && typeof value === 'object' ? value : {}),
   id: contactId || null,
@@ -52,25 +66,44 @@ const maskedParty = (value, contactId, alias) => ({
   remoteJid: null
 });
 
-const sanitizeMessageNode = (node, contactId, alias) => {
+const sanitizeSharedContacts = (contacts, contactId, alias) => (contacts || []).map((contact) => ({
+  ...contact,
+  name: alias,
+  formatted_name: alias,
+  first_name: null,
+  last_name: null,
+  phones: [],
+  phone_numbers: [],
+  emails: [],
+  addresses: [],
+  wa_id: null
+}));
+
+const sanitizeMessageNode = (node, contactId, alias, inheritedDirection = null) => {
   if (!node || typeof node !== 'object') return;
   if (Array.isArray(node)) {
-    node.forEach((item) => sanitizeMessageNode(item, contactId, alias));
+    node.forEach((item) => sanitizeMessageNode(item, contactId, alias, inheritedDirection));
     return;
   }
 
-  const direction = node.direction;
+  const nestedDirection = Array.isArray(node.messages)
+    ? node.messages.find((message) => message?.direction)?.direction
+    : null;
+  const direction = node.direction || nestedDirection || inheritedDirection;
   if (direction === 'inbound') {
     if ('sender' in node) node.sender = maskedParty(node.sender, contactId, alias);
-    for (const key of ['sender_number', 'senderNumber', 'sender_id', 'from', 'remoteJid']) {
-      if (key in node) node[key] = key === 'sender_id' ? contactId : null;
+    for (const key of ['sender_number', 'senderNumber', 'sender_id', 'senderId', 'from', 'wa_id', 'remoteJid']) {
+      if (key in node) node[key] = ['sender_id', 'senderId'].includes(key) ? contactId : null;
     }
+    if (node.profile && typeof node.profile === 'object' && 'name' in node.profile) node.profile.name = alias;
   } else if (direction === 'outbound') {
     if ('recipient' in node) node.recipient = maskedParty(node.recipient, contactId, alias);
-    for (const key of ['recipient_number', 'recipientNumber', 'recipient_id', 'to', 'remoteJid']) {
-      if (key in node) node[key] = key === 'recipient_id' ? contactId : null;
+    for (const key of ['recipient_number', 'recipientNumber', 'recipient_id', 'recipientId', 'to', 'wa_id', 'remoteJid']) {
+      if (key in node) node[key] = ['recipient_id', 'recipientId'].includes(key) ? contactId : null;
     }
   }
+
+  if (Array.isArray(node.contacts)) node.contacts = sanitizeSharedContacts(node.contacts, contactId, alias);
 
   if (Array.isArray(node.users)) {
     node.users = node.users.map((user) => user?.id === 'current-user'
@@ -78,7 +111,7 @@ const sanitizeMessageNode = (node, contactId, alias) => {
       : { ...user, id: contactId || null, name: alias, number: null, phone_number: null });
   }
 
-  Object.values(node).forEach((value) => sanitizeMessageNode(value, contactId, alias));
+  Object.values(node).forEach((value) => sanitizeMessageNode(value, contactId, alias, direction));
 };
 
 export const sanitizeConversationList = (chats, hideCustomerIdentity) => {
@@ -119,10 +152,13 @@ export const sanitizeContactProfile = (payload, contactId, hideCustomerIdentity)
     sanitized.contact.phone_number = null;
     sanitized.contact.phone = null;
     sanitized.contact.number = null;
+    sanitized.contact.email = null;
     sanitized.contact.whatsapp_username = null;
     sanitized.contact.whatsapp_bsuid = null;
     sanitized.contact.avatar = null;
     sanitized.contact.profile_picture_url = null;
+    scrubDirectIdentifiers(sanitized.contact.custom_fields);
+    scrubDirectIdentifiers(sanitized.contact.metadata);
   }
   sanitizeMessageNode(sanitized?.media, idString(contactId), alias);
   return sanitized;
@@ -142,10 +178,12 @@ export const sanitizeContactRecord = (contact, hideCustomerIdentity) => {
   const id = idString(contact?._id || contact?.id);
   const sanitized = clone(contact);
   sanitized.name = customerAlias(id);
-  for (const key of ['phone_number', 'phone', 'number', 'wa_id', 'whatsapp_lid', 'whatsapp_username', 'whatsapp_bsuid']) {
+  for (const key of ['phone_number', 'phone', 'number', 'email', 'wa_id', 'whatsapp_lid', 'whatsapp_username', 'whatsapp_bsuid']) {
     if (key in sanitized) sanitized[key] = null;
   }
   if ('avatar' in sanitized) sanitized.avatar = null;
+  scrubDirectIdentifiers(sanitized.custom_fields);
+  scrubDirectIdentifiers(sanitized.metadata);
   return sanitized;
 };
 

@@ -448,13 +448,17 @@ export const getContacts = async (req, res) => {
 
       const searchOr = [
         { name: searchRegex },
-        { email: searchRegex },
         { source: searchRegex },
-        { tags: { $in: tagIds } },
-        { 'metadata.address': searchRegex },
-        { 'custom_fields.address': searchRegex }
+        { tags: { $in: tagIds } }
       ];
-      if (!privacy.hideCustomerIdentity) searchOr.splice(1, 0, { phone_number: searchRegex });
+      if (!privacy.hideCustomerIdentity) {
+        searchOr.splice(1, 0,
+          { phone_number: searchRegex },
+          { email: searchRegex },
+          { 'metadata.address': searchRegex },
+          { 'custom_fields.address': searchRegex }
+        );
+      }
 
       query.$and = [
         tenantFilter,

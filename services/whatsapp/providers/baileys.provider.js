@@ -694,6 +694,8 @@ export default class BaileysProvider extends BaseProvider {
 
                     const formattedMessage = {
                         id: populatedMessage._id.toString(),
+                        contact_id: contact._id.toString(),
+                        contactId: contact._id.toString(),
                         content: populatedMessage.content,
                         interactiveData: populatedMessage.interactive_data,
                         messageType: populatedMessage.message_type,

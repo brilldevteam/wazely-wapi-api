@@ -1,5 +1,11 @@
 # Changelog
 
+## Shared inbox customer privacy fixes - 2026-12-02
+
+- Fix message history masking so grouped messages, nested metadata and shared contact cards cannot reveal protected customer names or numbers while business identifiers remain available.
+- Hide customer email and address details from protected agents and stop protected contact searches from matching those private fields.
+- Add internal contact IDs to primary WhatsApp and QR live-message payloads so masked conversations continue updating without relying on customer numbers.
+
 ## Shared inbox customer privacy - 2026-12-02
 
 - Hide customer names, phone numbers and customer-side message identifiers in shared inbox chats, message history, contact profiles, message logs and Contact Directory responses for agents using Hide Phone Number.
